@@ -75,7 +75,7 @@ func TestBLU4SpoolChainsEachOriginsL0Observations(t *testing.T) {
 		s := envelope.Statement
 		wantState := map[int]string{0: "healthy", 1: "healthy", 2: "firing"}[i]
 		if s.Schema != "blu4.observation/v1" || s.Signer != "fixture-route" || s.Plane != "route" ||
-			s.RuleID != "l0.route.path" || s.State != wantState || s.HostID != "fixture-vps-02" ||
+			s.RuleID != "l0.health" || s.State != wantState || s.HostID != "fixture-vps-02" ||
 			s.Generation != uint64(i+1) || len(envelope.Signatures) != 1 {
 			t.Fatalf("observation %d: %+v", i, s)
 		}

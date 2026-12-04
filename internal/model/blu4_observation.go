@@ -221,9 +221,11 @@ func SealBLU4Observation(key ed25519.PrivateKey, signer string, obs BLU4Observat
 // The signer is the payload's capture origin, the plane its source type, and the payload bytes
 // stay with the producer: only their SHA-256 is public, as facts_digest.
 //
-//	route: rule l0.route.path;        COMPLETE is healthy, INCOMPLETE and FAILED are firing.
-//	host:  rule l0.host.<table>;      READY is healthy, UNAVAILABLE is firing.
-//	app:   rule l0.app.https;         HTTP 200..399 is healthy, anything else is firing.
+// Every L0 source reports the one rule l0.health, so independent planes can agree about a host:
+//
+//	route: COMPLETE is healthy; INCOMPLETE and FAILED are firing.
+//	host:  READY is healthy; UNAVAILABLE is firing.
+//	app:   HTTP 200..399 is healthy; anything else is firing.
 func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *string, generation, atMS uint64) ([]byte, string, error) {
 	if validateL0(payload) != nil {
 		return nil, "", errBLU4
@@ -232,14 +234,13 @@ func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *s
 	if json.Unmarshal(payload, &obs) != nil {
 		return nil, "", errBLU4
 	}
-	rule, state := "", "firing"
+	state := "firing"
 	switch obs.SourceType {
 	case "route":
 		var f L0RouteFields
 		if json.Unmarshal(obs.Fields, &f) != nil {
 			return nil, "", errBLU4
 		}
-		rule = "l0.route.path"
 		if f.PathStatus == "COMPLETE" {
 			state = "healthy"
 		}
@@ -248,7 +249,6 @@ func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *s
 		if json.Unmarshal(obs.Fields, &f) != nil {
 			return nil, "", errBLU4
 		}
-		rule = "l0.host." + f.Table
 		if f.Health == "READY" {
 			state = "healthy"
 		}
@@ -257,7 +257,6 @@ func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *s
 		if json.Unmarshal(obs.Fields, &f) != nil {
 			return nil, "", errBLU4
 		}
-		rule = "l0.app.https"
 		if f.HTTPStatus >= 200 && f.HTTPStatus < 400 {
 			state = "healthy"
 		}
@@ -267,7 +266,7 @@ func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *s
 	sum := sha256.Sum256(payload)
 	return SealBLU4Observation(key, obs.CaptureOrigin, BLU4Observation{
 		Parent: parent, Generation: generation, ObservationID: obs.ObservationID, HostID: hostID,
-		Plane: obs.SourceType, RuleID: rule, State: state, AtMS: atMS,
+		Plane: obs.SourceType, RuleID: "l0.health", State: state, AtMS: atMS,
 		FactsDigest: "sha256:" + hex.EncodeToString(sum[:]),
 	})
 }

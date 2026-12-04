@@ -9,6 +9,7 @@ import (
 
 	"github.com/DBarr3/AntiFlock/agent/collectors"
 	antiflockv1 "github.com/DBarr3/AntiFlock/api/gen/go/antiflock/v1"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // Collector is the narrow, read-only observation source consumed by Loop.
@@ -36,6 +37,7 @@ type LoopConfig struct {
 	Interval     time.Duration
 	Collector    Collector
 	L0Route      *collectors.L0RouteCollector
+	BLU4         *collectors.BLU4Spool
 	Queue        *Queue
 	Signer       collectors.EventSigner
 	Submitter    Submitter
@@ -117,6 +119,18 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 			return err
 		}
 		observations = append(observations, routes...)
+		if loop.config.BLU4 != nil {
+			// A spool failure never blocks event submission; it is reported after the drain.
+			for _, route := range routes {
+				value, ok := route.Payload.(*wrapperspb.BytesValue)
+				if !ok {
+					continue
+				}
+				if _, err := loop.config.BLU4.Emit(value.GetValue(), route.ObservedAt); err != nil {
+					collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 spool: %w", err))
+				}
+			}
+		}
 	}
 	entries := make([]QueueEntry, 0, len(observations))
 	for _, observation := range observations {

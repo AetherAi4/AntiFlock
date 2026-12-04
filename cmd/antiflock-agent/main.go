@@ -95,6 +95,8 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	l0RouteInventory := flags.String("l0-route-inventory", "", "private approved L0 route inventory (mTLS submit only)")
 	l0ASNFile := flags.String("l0-asn-catalog", "", "optional local L0 ASN catalog")
 	l0ASNPin := flags.String("l0-asn-pin", "", "SHA-256 pin for the local L0 ASN catalog")
+	blu4SpoolDir := flags.String("blu4-spool-dir", "", "optional private directory for BLU4 contract v1 observations from L0 (route inventory only)")
+	blu4HostID := flags.String("blu4-host-id", "", "host ID named in each BLU4 observation (with --blu4-spool-dir)")
 	interval := flags.Duration("interval", 30*time.Second, "continuous collection interval for --submit")
 	once := flags.Bool("once", false, "perform one durable collection/submission cycle and exit")
 	clientCertificate := flags.String("client-cert", "", "approved node client certificate PEM for mTLS")
@@ -174,6 +176,9 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 				return err
 			}
 		}
+	}
+	if (*blu4SpoolDir == "") != (*blu4HostID == "") || (*blu4SpoolDir != "" && l0Route == nil) {
+		return errors.New("BLU4 spool needs --blu4-host-id and the L0 route inventory")
 	}
 	if *submit {
 		if strings.TrimSpace(*coreURL) == "" || strings.TrimSpace(*deploymentID) == "" || strings.TrimSpace(*nodeKeyFile) == "" || strings.TrimSpace(*queueDirectory) == "" {
@@ -262,9 +267,20 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		default:
 			return errors.New("mesh-provider must be none, tailscale, or headscale")
 		}
+		var blu4Spool *collectors.BLU4Spool
+		if *blu4SpoolDir != "" {
+			nodeKey, err := agentruntime.LoadNodeKey(*nodeKeyFile)
+			if err != nil {
+				return err
+			}
+			if blu4Spool, err = collectors.NewBLU4Spool(*blu4SpoolDir, *blu4HostID, nodeKey); err != nil {
+				return err
+			}
+		}
 		loop, err := agentruntime.NewLoop(agentruntime.LoopConfig{
 			DeploymentID: *deploymentID, NodeID: *nodeID, BootID: *bootID, Interval: *interval,
 			Collector: source, Queue: queue, Signer: signer, Submitter: submitter, L0Route: l0Route,
+			BLU4: blu4Spool,
 		})
 		if err != nil {
 			return err

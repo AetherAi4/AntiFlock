@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 const (
@@ -25,6 +26,7 @@ type payloadContract struct {
 }
 
 var payloadContracts = map[string]payloadContract{
+	L0ObservationKind:             payload("google.protobuf.BytesValue", func() proto.Message { return &wrapperspb.BytesValue{} }),
 	"node.enrolled":               payload("antiflock.v1.Node", func() proto.Message { return &antiflockv1.Node{} }),
 	"node.suspended":              payload("antiflock.v1.Node", func() proto.Message { return &antiflockv1.Node{} }),
 	"node.revoked":                payload("antiflock.v1.Node", func() proto.Message { return &antiflockv1.Node{} }),
@@ -101,6 +103,12 @@ func validateEventPayload(kind, typeURL string, value []byte, envelopeSensitivit
 	}
 	if !bytes.Equal(canonical, value) {
 		return errors.New("event payload is not deterministic protobuf encoding")
+	}
+	if kind == L0ObservationKind {
+		if envelopeSensitivity != SensitivityOperatorPrivate {
+			return errL0
+		}
+		return validateL0(message.(*wrapperspb.BytesValue).Value)
 	}
 	if err := validateEmbeddedPayload(message.ProtoReflect(), envelopeSensitivity); err != nil {
 		return err

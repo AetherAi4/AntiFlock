@@ -35,6 +35,7 @@ type LoopConfig struct {
 	BootID       string
 	Interval     time.Duration
 	Collector    Collector
+	L0Route      *collectors.L0RouteCollector
 	Queue        *Queue
 	Signer       collectors.EventSigner
 	Submitter    Submitter
@@ -56,6 +57,9 @@ func NewLoop(config LoopConfig) (*Loop, error) {
 	}
 	if config.Interval == 0 {
 		config.Interval = 30 * time.Second
+	}
+	if config.L0Route != nil && config.Interval != time.Minute {
+		return nil, errors.New("L0 route collection requires a 60-second interval")
 	}
 	if config.Interval < time.Second || config.Interval > 24*time.Hour {
 		return nil, errors.New("agent collection interval must be between one second and 24 hours")
@@ -79,11 +83,16 @@ func (loop *Loop) Run(ctx context.Context) error {
 		return errors.New("agent loop is required")
 	}
 	for {
+		started := time.Now()
 		_ = loop.RunOnce(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
-		timer := time.NewTimer(loop.config.Interval)
+		delay := loop.config.Interval
+		if loop.config.L0Route != nil {
+			delay = max(0, delay-time.Since(started))
+		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -97,11 +106,18 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 	if loop == nil {
 		return errors.New("agent loop is required")
 	}
-	collection, err := loop.config.Collector.Collect(ctx)
-	if err != nil {
-		return fmt.Errorf("collect agent metadata: %w", err)
+	collection, collectionErr := loop.config.Collector.Collect(ctx)
+	if collectionErr != nil && loop.config.L0Route == nil {
+		return fmt.Errorf("collect agent metadata: %w", collectionErr)
 	}
 	observations := collection.Observations()
+	if loop.config.L0Route != nil {
+		routes, err := loop.config.L0Route.Collect(ctx)
+		if err != nil {
+			return err
+		}
+		observations = append(observations, routes...)
+	}
 	entries := make([]QueueEntry, 0, len(observations))
 	for _, observation := range observations {
 		event, priority, buildErr := loop.builder.Build(ctx, observation)
@@ -115,7 +131,10 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 			return fmt.Errorf("persist agent collection: %w", err)
 		}
 	}
-	return loop.drain(ctx)
+	if err := loop.drain(ctx); err != nil {
+		return err
+	}
+	return collectionErr
 }
 
 func (loop *Loop) drain(ctx context.Context) error {

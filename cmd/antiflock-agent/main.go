@@ -92,6 +92,7 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	agentTokenFile := flags.String("agent-token-file", "", "optional private bearer-token file (loopback/demo only)")
 	nodeKeyFile := flags.String("node-key-file", "", "private Ed25519 seed created during enrollment")
 	queueDirectory := flags.String("queue-dir", "", "private durable queue directory")
+	l0RouteInventory := flags.String("l0-route-inventory", "", "private approved L0 route inventory (mTLS submit only)")
 	interval := flags.Duration("interval", 30*time.Second, "continuous collection interval for --submit")
 	once := flags.Bool("once", false, "perform one durable collection/submission cycle and exit")
 	clientCertificate := flags.String("client-cert", "", "approved node client certificate PEM for mTLS")
@@ -128,6 +129,28 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	})
 	if err != nil {
 		return err
+	}
+	var l0Route *collectors.L0RouteCollector
+	if *l0RouteInventory != "" {
+		if !*submit || *clientCertificate == "" || *agentTokenFile != "" || *interval != time.Minute {
+			return errors.New("L0 route inventory requires mTLS submission and a 60-second interval")
+		}
+		if err := validateRegularFile(*l0RouteInventory, true); err != nil {
+			return errors.New("L0 route inventory must be private and regular")
+		}
+		file, err := os.Open(*l0RouteInventory)
+		if err != nil {
+			return errors.New("read L0 route inventory")
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, 4097))
+		file.Close()
+		if err != nil {
+			return errors.New("read L0 route inventory")
+		}
+		l0Route, err = collectors.NewL0RouteCollector(raw)
+		if err != nil {
+			return err
+		}
 	}
 	if *submit {
 		if strings.TrimSpace(*coreURL) == "" || strings.TrimSpace(*deploymentID) == "" || strings.TrimSpace(*nodeKeyFile) == "" || strings.TrimSpace(*queueDirectory) == "" {
@@ -218,7 +241,7 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		}
 		loop, err := agentruntime.NewLoop(agentruntime.LoopConfig{
 			DeploymentID: *deploymentID, NodeID: *nodeID, BootID: *bootID, Interval: *interval,
-			Collector: source, Queue: queue, Signer: signer, Submitter: submitter,
+			Collector: source, Queue: queue, Signer: signer, Submitter: submitter, L0Route: l0Route,
 		})
 		if err != nil {
 			return err

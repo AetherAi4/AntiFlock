@@ -93,6 +93,8 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	nodeKeyFile := flags.String("node-key-file", "", "private Ed25519 seed created during enrollment")
 	queueDirectory := flags.String("queue-dir", "", "private durable queue directory")
 	l0RouteInventory := flags.String("l0-route-inventory", "", "private approved L0 route inventory (mTLS submit only)")
+	l0NativeConfig := flags.String("l0-native-config", "", "private host and app source enrollment (Linux mTLS only)")
+	l0NativePython := flags.String("l0-native-python", "", "absolute interpreter of the installed receiver capture helper")
 	l0ASNFile := flags.String("l0-asn-catalog", "", "optional local L0 ASN catalog")
 	l0ASNPin := flags.String("l0-asn-pin", "", "SHA-256 pin for the local L0 ASN catalog")
 	interval := flags.Duration("interval", 30*time.Second, "continuous collection interval for --submit")
@@ -134,6 +136,23 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	}
 	if (*l0ASNFile == "") != (*l0ASNPin == "") || (*l0ASNFile != "" && *l0RouteInventory == "") {
 		return errors.New("L0 ASN catalog and pin require the route inventory")
+	}
+	var l0Native *collectors.L0NativeCollector
+	if *l0NativeConfig != "" || *l0NativePython != "" {
+		if runtime.GOOS != "linux" || !*submit || *clientCertificate == "" || *agentTokenFile != "" || *interval != time.Minute {
+			return errors.New("native sources require enrolled Linux mTLS submission at a 60-second interval")
+		}
+		if err := validateRegularFile(*l0NativeConfig, true); err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(*l0NativeConfig)
+		if err != nil {
+			return errors.New("native source enrollment unavailable")
+		}
+		l0Native, err = collectors.NewL0NativeCollector(*l0NativePython, *l0NativeConfig, *deploymentID, *nodeID, raw)
+		if err != nil {
+			return err
+		}
 	}
 	var l0Route *collectors.L0RouteCollector
 	if *l0RouteInventory != "" {
@@ -264,7 +283,7 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		}
 		loop, err := agentruntime.NewLoop(agentruntime.LoopConfig{
 			DeploymentID: *deploymentID, NodeID: *nodeID, BootID: *bootID, Interval: *interval,
-			Collector: source, Queue: queue, Signer: signer, Submitter: submitter, L0Route: l0Route,
+			Collector: source, Queue: queue, Signer: signer, Submitter: submitter, L0Route: l0Route, L0Native: l0Native,
 		})
 		if err != nil {
 			return err

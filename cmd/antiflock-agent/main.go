@@ -93,6 +93,8 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	nodeKeyFile := flags.String("node-key-file", "", "private Ed25519 seed created during enrollment")
 	queueDirectory := flags.String("queue-dir", "", "private durable queue directory")
 	l0RouteInventory := flags.String("l0-route-inventory", "", "private approved L0 route inventory (mTLS submit only)")
+	l0ASNFile := flags.String("l0-asn-catalog", "", "optional local L0 ASN catalog")
+	l0ASNPin := flags.String("l0-asn-pin", "", "SHA-256 pin for the local L0 ASN catalog")
 	interval := flags.Duration("interval", 30*time.Second, "continuous collection interval for --submit")
 	once := flags.Bool("once", false, "perform one durable collection/submission cycle and exit")
 	clientCertificate := flags.String("client-cert", "", "approved node client certificate PEM for mTLS")
@@ -130,6 +132,9 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	if err != nil {
 		return err
 	}
+	if (*l0ASNFile == "") != (*l0ASNPin == "") || (*l0ASNFile != "" && *l0RouteInventory == "") {
+		return errors.New("L0 ASN catalog and pin require the route inventory")
+	}
 	var l0Route *collectors.L0RouteCollector
 	if *l0RouteInventory != "" {
 		if !*submit || *clientCertificate == "" || *agentTokenFile != "" || *interval != time.Minute {
@@ -150,6 +155,24 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		l0Route, err = collectors.NewL0RouteCollector(raw)
 		if err != nil {
 			return err
+		}
+		if *l0ASNFile != "" {
+			if err := validateRegularFile(*l0ASNFile, true); err != nil {
+				return errors.New("L0 ASN catalog must be private and regular")
+			}
+			catalog, err := os.Open(*l0ASNFile)
+			if err != nil {
+				return errors.New("read L0 ASN catalog")
+			}
+			encoded, err := io.ReadAll(io.LimitReader(catalog, 1<<20+1))
+			catalog.Close()
+			if err != nil {
+				return errors.New("read L0 ASN catalog")
+			}
+			l0Route, err = l0Route.WithASNCatalog(encoded, *l0ASNPin)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if *submit {

@@ -2,11 +2,16 @@ package collectors
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/DBarr3/AntiFlock/core/events"
 	"github.com/DBarr3/AntiFlock/internal/model"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
@@ -64,6 +69,65 @@ func TestL0RouteRefusesDuplicateAndUnapprovedInventory(t *testing.T) {
 	} {
 		if _, err := NewL0RouteCollector([]byte(input)); err == nil {
 			t.Fatal("invalid route inventory was accepted")
+		}
+	}
+}
+
+func TestL0UsesPinnedLocalASNAndOriginalSigner(t *testing.T) {
+	collector, err := NewL0RouteCollector([]byte(fixtureL0Inventory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := []byte(`[{"asn":64512,"prefix":"192.0.2.0/24"},{"asn":64513,"prefix":"192.0.2.1/32"}]`)
+	pin := fmt.Sprintf("sha256:%x", sha256.Sum256(catalog))
+	if _, err := collector.WithASNCatalog(catalog, "sha256:wrong"); err == nil {
+		t.Fatal("unpinned catalog was accepted")
+	}
+	enriched, err := collector.WithASNCatalog(catalog, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := parseL0Trace([]byte("traceroute to fixture\n 1  192.0.2.1  0.500 ms\n 2  192.0.2.10  1.000 ms\n"), enriched.targets[0], enriched.asn)
+	if fields.ASNProvenance != pin || len(fields.ASNs) != 2 || fields.ASNs[0] != 64513 || fields.ASNs[1] != 64512 {
+		t.Fatal("unexpected pinned longest-prefix results")
+	}
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	builder, err := NewTelemetryBuilder("fixture-deployment", "fixture-vps-01", "fixture-boot", &sequenceSource{}, EventSignerFunc(func(event *model.EventEnvelope) error {
+		return events.SignAt(event, "fixture-vps-01", privateKey, now)
+	}), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		source string
+		origin string
+		fields any
+	}{
+		{"route", "fixture-route", fields},
+		{"host", "fixture-osquery", model.L0HostFields{Basis: "EVENT", Health: "READY", Publisher: "fixture-audit", Table: "process_events"}},
+		{"app", "fixture-https", model.L0AppFields{DurationMS: 10, HTTPStatus: 200, Probe: "https"}},
+	} {
+		payload, err := model.NewL0Payload(test.source, test.origin, "fixture-observation", 1, test.fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, _, err := builder.Build(context.Background(), Observation{
+			Kind: model.L0ObservationKind, ObservedAt: now, Classification: model.EvidenceDetected,
+			Confidence: 1, Sensitivity: model.SensitivityOperatorPrivate, Payload: payload,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, err := model.EventFromProto(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := events.VerifySource(event, publicKey); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

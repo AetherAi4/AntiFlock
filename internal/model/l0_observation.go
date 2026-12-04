@@ -32,6 +32,7 @@ type L0Observation struct {
 type L0RouteFields struct {
 	AddressFamily string   `json:"address_family"`
 	ASNProvenance string   `json:"asn_provenance"`
+	ASNs          []uint32 `json:"asns"`
 	DurationMS    uint64   `json:"duration_ms"`
 	EndpointAlias string   `json:"endpoint_alias"`
 	Hops          []string `json:"hops"`
@@ -84,12 +85,13 @@ func validateL0(value []byte) error {
 	case "route":
 		var f L0RouteFields
 		if !l0Decode(obs.Fields, &f) || (f.AddressFamily != "ipv4" && f.AddressFamily != "ipv6") ||
-			f.ASNProvenance != "UNAVAILABLE" || f.DurationMS > 15000 || !l0ID.MatchString(f.EndpointAlias) ||
-			f.Hops == nil || len(f.Hops) > 16 {
+			(f.ASNProvenance != "UNAVAILABLE" && !l0Digest.MatchString(f.ASNProvenance)) || f.DurationMS > 15000 || !l0ID.MatchString(f.EndpointAlias) ||
+			f.Hops == nil || len(f.Hops) > 16 || f.ASNs == nil || len(f.ASNs) != len(f.Hops) {
 			return errL0
 		}
-		for _, hop := range f.Hops {
-			if hop != "-" && !l0Digest.MatchString(hop) {
+		for index, hop := range f.Hops {
+			if (hop != "-" && !l0Digest.MatchString(hop)) ||
+				((hop == "-" || f.ASNProvenance == "UNAVAILABLE") && f.ASNs[index] != 0) {
 				return errL0
 			}
 		}

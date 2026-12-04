@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os/exec"
 	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,7 @@ type L0RouteCollector struct {
 	origin     string
 	generation uint64
 	targets    []l0RouteTarget
+	asn        *l0ASNCatalog
 	probe      func(context.Context, l0RouteTarget) ([]byte, error)
 }
 
@@ -93,7 +95,7 @@ func NewL0RouteCollector(config []byte) (*L0RouteCollector, error) {
 func emptyL0Route(alias, family string) model.L0RouteFields {
 	return model.L0RouteFields{
 		AddressFamily: family, ASNProvenance: "UNAVAILABLE", EndpointAlias: alias,
-		Hops: []string{}, PathStatus: "FAILED",
+		ASNs: []uint32{}, Hops: []string{}, PathStatus: "FAILED",
 	}
 }
 
@@ -123,7 +125,7 @@ func runL0Trace(ctx context.Context, target l0RouteTarget) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-func parseL0Trace(raw []byte, target l0RouteTarget) model.L0RouteFields {
+func parseL0Trace(raw []byte, target l0RouteTarget, catalog *l0ASNCatalog) model.L0RouteFields {
 	result := emptyL0Route(target.alias, target.family)
 	if len(raw) > 8192 {
 		return result
@@ -133,6 +135,7 @@ func parseL0Trace(raw []byte, target l0RouteTarget) model.L0RouteFields {
 		return result
 	}
 	hops := make([]string, 0, maxL0Hops)
+	asns := make([]uint32, 0, maxL0Hops)
 	reached := false
 	for i, line := range lines[1:] {
 		parts := strings.Fields(line)
@@ -141,6 +144,7 @@ func parseL0Trace(raw []byte, target l0RouteTarget) model.L0RouteFields {
 		}
 		if parts[1] == "*" && len(parts) == 2 {
 			hops = append(hops, "-")
+			asns = append(asns, 0)
 			continue
 		}
 		address, err := netip.ParseAddr(parts[1])
@@ -157,9 +161,14 @@ func parseL0Trace(raw []byte, target l0RouteTarget) model.L0RouteFields {
 		}
 		fingerprint := sha256.Sum256([]byte("antiflock.l0-hop/v1\x00" + address.String()))
 		hops = append(hops, fmt.Sprintf("sha256:%x", fingerprint))
+		asns = append(asns, catalog.lookup(address))
 		reached = address == target.address && len(parts) == 4
 	}
 	result.Hops = hops
+	result.ASNs = asns
+	if catalog != nil {
+		result.ASNProvenance = catalog.pin
+	}
 	result.PathStatus = "INCOMPLETE"
 	if reached {
 		result.PathStatus = "COMPLETE"
@@ -186,7 +195,7 @@ func (c *L0RouteCollector) Collect(ctx context.Context) ([]Observation, error) {
 			cancel()
 			fields := emptyL0Route(target.alias, target.family)
 			if err == nil {
-				fields = parseL0Trace(raw, target)
+				fields = parseL0Trace(raw, target, c.asn)
 			}
 			now := time.Now()
 			fields.DurationMS = uint64(min(now.Sub(start).Milliseconds(), 15000))
@@ -209,4 +218,57 @@ func (c *L0RouteCollector) Collect(ctx context.Context) ([]Observation, error) {
 		return nil, err
 	}
 	return observations, nil
+}
+
+type l0ASNEntry struct {
+	ASN    uint32 `json:"asn"`
+	Prefix string `json:"prefix"`
+}
+
+type l0ASNCatalog struct {
+	pin      string
+	prefixes []netip.Prefix
+	numbers  map[netip.Prefix]uint32
+}
+
+// WithASNCatalog returns a separate collector using only the pinned local data.
+// Enrichment never sends hop addresses to a remote lookup service.
+func (c *L0RouteCollector) WithASNCatalog(raw []byte, expected string) (*L0RouteCollector, error) {
+	refused := errors.New("invalid or unpinned L0 ASN catalog")
+	if len(raw) == 0 || len(raw) > 1<<20 || expected != fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) {
+		return nil, refused
+	}
+	var entries []l0ASNEntry
+	if json.Unmarshal(raw, &entries) != nil || len(entries) == 0 || len(entries) > 4096 {
+		return nil, refused
+	}
+	canonical, err := json.Marshal(entries)
+	if err != nil || !bytes.Equal(bytes.TrimSpace(raw), canonical) {
+		return nil, refused
+	}
+	catalog := &l0ASNCatalog{pin: expected, numbers: make(map[netip.Prefix]uint32)}
+	for _, entry := range entries {
+		prefix, err := netip.ParsePrefix(entry.Prefix)
+		if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() ||
+			prefix.Bits() == 0 || entry.ASN == 0 || catalog.numbers[prefix] != 0 {
+			return nil, refused
+		}
+		catalog.prefixes = append(catalog.prefixes, prefix)
+		catalog.numbers[prefix] = entry.ASN
+	}
+	slices.SortFunc(catalog.prefixes, func(a, b netip.Prefix) int { return b.Bits() - a.Bits() })
+	result := *c
+	result.asn = catalog
+	return &result, nil
+}
+
+func (catalog *l0ASNCatalog) lookup(address netip.Addr) uint32 {
+	if catalog != nil {
+		for _, prefix := range catalog.prefixes {
+			if prefix.Contains(address) {
+				return catalog.numbers[prefix]
+			}
+		}
+	}
+	return 0
 }

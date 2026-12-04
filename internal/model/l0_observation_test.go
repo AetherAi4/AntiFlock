@@ -12,7 +12,7 @@ func TestL0PayloadProfile(t *testing.T) {
 		source string
 		fields any
 	}{
-		{"route", L0RouteFields{"ipv4", "UNAVAILABLE", 10, "fixture-backend-a", []string{}, "FAILED"}},
+		{"route", L0RouteFields{"ipv4", "UNAVAILABLE", []uint32{}, 10, "fixture-backend-a", []string{}, "FAILED"}},
 		{"host", L0HostFields{"EVENT", 0, "READY", "fixture-audit", "process_events"}},
 		{"app", L0AppFields{10, 200, "https"}},
 	} {

@@ -99,13 +99,13 @@ func emptyL0Route(alias, family string) model.L0RouteFields {
 	}
 }
 
-type l0TraceOutput struct{ bytes.Buffer }
+type l0TraceOutput struct{ buffer bytes.Buffer }
 
 func (buf *l0TraceOutput) Write(value []byte) (int, error) {
-	if buf.Len()+len(value) > 8192 {
+	if buf.buffer.Len()+len(value) > 8192 {
 		return 0, errors.New("L0 route output exceeded limit")
 	}
-	return buf.Buffer.Write(value)
+	return buf.buffer.Write(value)
 }
 
 func runL0Trace(ctx context.Context, target l0RouteTarget) ([]byte, error) {
@@ -122,7 +122,7 @@ func runL0Trace(ctx context.Context, target l0RouteTarget) ([]byte, error) {
 	if err := command.Run(); err != nil {
 		return nil, errors.New("L0 route probe failed")
 	}
-	return stdout.Bytes(), nil
+	return stdout.buffer.Bytes(), nil
 }
 
 func parseL0Trace(raw []byte, target l0RouteTarget, catalog *l0ASNCatalog) model.L0RouteFields {

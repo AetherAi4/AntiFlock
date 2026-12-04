@@ -1,0 +1,34 @@
+{
+  "queries": {
+    "l0_process_events": {
+      "query": "SELECT (SELECT count(*) FROM (SELECT 1 FROM process_events WHERE time >= (unixepoch()/60)*60-60 AND time < (unixepoch()/60)*60 AND 1 LIMIT 1025)) AS n, EXISTS (SELECT 1 FROM osquery_events AS s JOIN osquery_events AS p ON p.name=s.publisher WHERE s.name='process_events' AND s.type='subscriber' AND s.active=1 AND p.type='publisher' AND p.active=1) AS ready",
+      "interval": 60,
+      "snapshot": true,
+      "platform": "linux"
+    },
+    "l0_user_events": {
+      "query": "SELECT (SELECT count(*) FROM (SELECT 1 FROM user_events WHERE time >= (unixepoch()/60)*60-60 AND time < (unixepoch()/60)*60 AND type IN (1100, 1101, 1112) LIMIT 1025)) AS n, EXISTS (SELECT 1 FROM osquery_events AS s JOIN osquery_events AS p ON p.name=s.publisher WHERE s.name='user_events' AND s.type='subscriber' AND s.active=1 AND p.type='publisher' AND p.active=1) AS ready",
+      "interval": 60,
+      "snapshot": true,
+      "platform": "linux"
+    },
+    "l0_file_events": {
+      "query": "SELECT (SELECT count(*) FROM (SELECT 1 FROM file_events WHERE time >= (unixepoch()/60)*60-60 AND time < (unixepoch()/60)*60 AND category IN ('blu4_l0_app','blu4_l0_etc') LIMIT 1025)) AS n, EXISTS (SELECT 1 FROM osquery_events AS s JOIN osquery_events AS p ON p.name=s.publisher WHERE s.name='file_events' AND s.type='subscriber' AND s.active=1 AND p.type='publisher' AND p.active=1) AS ready",
+      "interval": 60,
+      "snapshot": true,
+      "platform": "linux"
+    },
+    "l0_processes": {
+      "query": "SELECT sha256(pid||':'||start_time) AS identity FROM processes WHERE start_time >= 0 LIMIT 1025",
+      "interval": 60,
+      "snapshot": true,
+      "platform": "linux"
+    },
+    "l0_listening_ports": {
+      "query": "SELECT sha256(pid||':'||port||':'||protocol||':'||family||':'||socket) AS identity FROM listening_ports WHERE port > 0 AND protocol IN (6,17) LIMIT 1025",
+      "interval": 60,
+      "snapshot": true,
+      "platform": "linux"
+    }
+  }
+}

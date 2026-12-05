@@ -120,13 +120,23 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 		}
 		observations = append(observations, routes...)
 		if loop.config.BLU4 != nil {
-			// A spool failure never blocks event submission; it is reported after the drain.
+			// One BLU4 observation per plane for the whole cycle, not one per route target: a healthy
+			// target must not read as the sensor withdrawing a failing one. A spool failure never
+			// blocks event submission; it is reported after the drain.
+			payloads := make([][]byte, 0, len(routes))
+			var cycleAt time.Time
 			for _, route := range routes {
 				value, ok := route.Payload.(*wrapperspb.BytesValue)
 				if !ok {
 					continue
 				}
-				if _, err := loop.config.BLU4.Emit(value.GetValue(), route.ObservedAt); err != nil {
+				payloads = append(payloads, value.GetValue())
+				if route.ObservedAt.After(cycleAt) {
+					cycleAt = route.ObservedAt
+				}
+			}
+			if len(payloads) != 0 {
+				if _, err := loop.config.BLU4.EmitCycle(payloads, cycleAt); err != nil {
 					collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 spool: %w", err))
 				}
 			}

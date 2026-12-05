@@ -37,6 +37,12 @@ func LoadFileSigner(nodeID, path string, clock func() time.Time) (collectors.Eve
 	return &fileSigner{nodeID: nodeID, privateKey: privateKey, clock: clock}, nil
 }
 
+// LoadNodeKey returns the enrolled node Ed25519 key, for signers that reuse the node identity
+// (the BLU4 observation spool signs as the L0 capture origin with this key).
+func LoadNodeKey(path string) (ed25519.PrivateKey, error) {
+	return loadNodePrivateKey(path)
+}
+
 // LoadNodeCertificate binds the approved mTLS certificate to the same Ed25519
 // seed used for source-event signing. It avoids a second private-key copy.
 func LoadNodeCertificate(certificatePath, seedPath string) (tls.Certificate, error) {

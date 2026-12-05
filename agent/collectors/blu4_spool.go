@@ -72,9 +72,10 @@ func (s *BLU4Spool) Emit(payload []byte, at time.Time) (string, error) {
 // It returns the files written, in the order the origins first appear in payloads.
 func (s *BLU4Spool) EmitCycle(payloads [][]byte, at time.Time) ([]string, error) {
 	type pick struct {
-		origin   string
-		payload  []byte
-		severity int
+		origin        string
+		payload       []byte
+		severity      int
+		routePayloads [][]byte
 	}
 	var order []string
 	picks := map[string]*pick{}
@@ -94,6 +95,9 @@ func (s *BLU4Spool) EmitCycle(payloads [][]byte, at time.Time) ([]string, error)
 			picks[key] = &pick{origin: l0.CaptureOrigin, payload: payload, severity: severity}
 		} else if severity > current.severity {
 			current.payload, current.severity = payload, severity
+		}
+		if l0.SourceType == "route" {
+			picks[key].routePayloads = append(picks[key].routePayloads, payload)
 		}
 	}
 	if len(order) == 0 {
@@ -122,6 +126,13 @@ func (s *BLU4Spool) EmitCycle(payloads [][]byte, at time.Time) ([]string, error)
 		envelope, digest, err := model.BLU4FromL0(s.key, s.host, chosen.payload, parent, generation, uint64(at.UnixMilli()))
 		if err != nil {
 			return written, err
+		}
+		// Publish the evidence first. Readers must admit the matching aggregate
+		// before using a target capture; a partial write cannot clear a vote.
+		if len(chosen.routePayloads) > 0 {
+			if err := s.writeRouteCaptures(chosen.routePayloads, digest); err != nil {
+				return written, err
+			}
 		}
 		name := filepath.Join(s.dir, fmt.Sprintf("%s-%020d.json", chosen.origin, generation))
 		if err := blu4WriteFile(name, envelope); err != nil {

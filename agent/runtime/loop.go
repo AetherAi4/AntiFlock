@@ -116,19 +116,27 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 	if loop.config.L0Route != nil {
 		routes, err := loop.config.L0Route.Collect(ctx)
 		if err != nil {
+			// Still say the sensor is running and that collection failed, so a coverage map shows the
+			// plane as degraded rather than going blind with no reason.
+			loop.blu4Heartbeat(false, true)
 			return err
 		}
 		observations = append(observations, routes...)
 		if loop.config.BLU4 != nil {
 			// A spool failure never blocks event submission; it is reported after the drain.
+			spoolOK := true
 			for _, route := range routes {
 				value, ok := route.Payload.(*wrapperspb.BytesValue)
 				if !ok {
 					continue
 				}
 				if _, err := loop.config.BLU4.Emit(value.GetValue(), route.ObservedAt); err != nil {
+					spoolOK = false
 					collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 spool: %w", err))
 				}
+			}
+			if err := loop.blu4Heartbeat(true, spoolOK); err != nil {
+				collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 heartbeat: %w", err))
 			}
 		}
 	}
@@ -169,4 +177,15 @@ func (loop *Loop) drain(ctx context.Context) error {
 			return fmt.Errorf("acknowledge durable agent batch: %w", err)
 		}
 	}
+}
+
+// blu4Heartbeat writes the sensor kit heartbeat for every L0 origin in the BLU4 spool. It runs once per
+// cycle, so a coverage map over the spool uses an interval of twice the agent interval.
+func (loop *Loop) blu4Heartbeat(collected, spooled bool) error {
+	if loop.config.BLU4 == nil {
+		return nil
+	}
+	_, err := loop.config.BLU4.EmitHealth(map[string]bool{"l0_collect": collected, "spool_write": spooled},
+		loop.config.Clock(), uint64(2*loop.config.Interval/time.Millisecond))
+	return err
 }

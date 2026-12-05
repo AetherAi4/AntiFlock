@@ -2,12 +2,15 @@ package collectors
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"sync"
 	"time"
 
@@ -30,7 +33,14 @@ type BLU4Spool struct {
 type blu4Head struct {
 	Generation uint64 `json:"generation"`
 	Head       string `json:"head"`
+	Plane      string `json:"plane,omitempty"`
+	LastAtMS   uint64 `json:"last_at_ms,omitempty"`
 }
+
+// BLU4HealthRule is the sensor kit heartbeat rule (Predator docs/research/blu4-sensor-kit-v1.md). A
+// heartbeat says the sensor is running, not what it saw: quiet when every check passed, firing when one
+// failed, never healthy, so a receiver can never count it as host evidence.
+const BLU4HealthRule = "blu4.sensor-health"
 
 // NewBLU4Spool requires an existing private directory (no group or other permissions).
 func NewBLU4Spool(dir, hostID string, key ed25519.PrivateKey) (*BLU4Spool, error) {
@@ -59,13 +69,9 @@ func (s *BLU4Spool) Emit(payload []byte, at time.Time) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	statePath := filepath.Join(s.dir, "state.json")
-	state := map[string]blu4Head{}
-	if raw, err := os.ReadFile(statePath); err == nil {
-		if json.Unmarshal(raw, &state) != nil {
-			return "", errors.New("BLU4 spool state is unreadable")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", errors.New("BLU4 spool state is unreadable")
+	state, err := s.readState(statePath)
+	if err != nil {
+		return "", err
 	}
 	previous := state[l0.CaptureOrigin]
 	var parent *string
@@ -81,14 +87,112 @@ func (s *BLU4Spool) Emit(payload []byte, at time.Time) (string, error) {
 	if err := blu4WriteFile(name, envelope); err != nil {
 		return "", err
 	}
-	state[l0.CaptureOrigin] = blu4Head{Generation: generation, Head: digest}
-	encoded, err := json.Marshal(state)
-	if err != nil {
-		return "", err
+	last := previous.LastAtMS
+	if uint64(at.UnixMilli()) > last {
+		last = uint64(at.UnixMilli())
 	}
+	state[l0.CaptureOrigin] = blu4Head{Generation: generation, Head: digest, Plane: l0.SourceType, LastAtMS: last}
 	// The state is written after the envelope: a crash between the two reuses the generation and
 	// overwrites the orphaned file, so generations still rise strictly along the chain.
-	return name, blu4WriteFile(statePath, encoded)
+	return name, s.writeState(statePath, state)
+}
+
+// EmitHealth writes one heartbeat for every capture origin that has emitted at least once, as the next
+// observation in that origin's chain. checks maps a check name to whether it passed. The agent calls it
+// once per collection cycle, so a coverage map over this spool uses an interval of twice the agent's.
+// The check results stay in the spool directory; only their digest is signed.
+func (s *BLU4Spool) EmitHealth(checks map[string]bool, at time.Time, intervalMS uint64) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	statePath := filepath.Join(s.dir, "state.json")
+	state, err := s.readState(statePath)
+	if err != nil {
+		return nil, err
+	}
+	origins := make([]string, 0, len(state))
+	for origin, head := range state {
+		if head.Plane != "" && head.Head != "" {
+			origins = append(origins, origin)
+		}
+	}
+	sort.Strings(origins)
+	var written []string
+	for _, origin := range origins {
+		previous := state[origin]
+		atMS, clockOK := uint64(at.UnixMilli()), true
+		if atMS < previous.LastAtMS {
+			atMS, clockOK = previous.LastAtMS, false
+		}
+		results := map[string]any{"clock_monotonic": blu4Pass(clockOK)}
+		quiet := clockOK
+		for name, ok := range checks {
+			results[name] = blu4Pass(ok)
+			quiet = quiet && ok
+		}
+		facts, err := model.BLU4Canonical(map[string]any{
+			"schema": "blu4.sensor-health-facts/v1", "sensor_id": origin, "host_id": s.host,
+			"interval_ms": intervalMS, "checks": results,
+		})
+		if err != nil {
+			return written, err
+		}
+		// Not a .json name: readers of the spool take every .json file but state.json as an envelope.
+		if err := blu4WriteFile(filepath.Join(s.dir, origin+".health-facts"), facts); err != nil {
+			return written, err
+		}
+		sum := sha256.Sum256(facts)
+		healthState := "firing"
+		if quiet {
+			healthState = "quiet"
+		}
+		parent := previous.Head
+		generation := previous.Generation + 1
+		envelope, digest, err := model.SealBLU4Observation(s.key, origin, model.BLU4Observation{
+			Parent: &parent, Generation: generation, ObservationID: fmt.Sprintf("health-%d", generation),
+			HostID: s.host, Plane: previous.Plane, RuleID: BLU4HealthRule, State: healthState, AtMS: atMS,
+			FactsDigest: "sha256:" + hex.EncodeToString(sum[:]),
+		})
+		if err != nil {
+			return written, err
+		}
+		name := filepath.Join(s.dir, fmt.Sprintf("%s-%020d.json", origin, generation))
+		if err := blu4WriteFile(name, envelope); err != nil {
+			return written, err
+		}
+		state[origin] = blu4Head{Generation: generation, Head: digest, Plane: previous.Plane, LastAtMS: atMS}
+		if err := s.writeState(statePath, state); err != nil {
+			return written, err
+		}
+		written = append(written, name)
+	}
+	return written, nil
+}
+
+func blu4Pass(ok bool) string {
+	if ok {
+		return "pass"
+	}
+	return "fail"
+}
+
+func (s *BLU4Spool) readState(statePath string) (map[string]blu4Head, error) {
+	state := map[string]blu4Head{}
+	if raw, err := os.ReadFile(statePath); err == nil {
+		if json.Unmarshal(raw, &state) != nil {
+			return nil, errors.New("BLU4 spool state is unreadable")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("BLU4 spool state is unreadable")
+	}
+	return state, nil
+}
+
+func (s *BLU4Spool) writeState(statePath string, state map[string]blu4Head) error {
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return blu4WriteFile(statePath, encoded)
 }
 
 func blu4WriteFile(path string, content []byte) error {

@@ -18,8 +18,14 @@ func TestBLU4SignedSiblingRecovery(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	pub := key.Public().(ed25519.PublicKey)
 	var previous string
-	for i, bStatus := range []string{"FAILED", "COMPLETE"} {
-		// Reopen the producer at the second checkpoint.
+	for i, cycle := range []struct {
+		a, b, aggregateState string
+	}{
+		{"FAILED", "FAILED", "firing"},
+		{"FAILED", "COMPLETE", "firing"},
+		{"COMPLETE", "COMPLETE", "healthy"},
+	} {
+		// Reopen the producer between checkpoints.
 		if i > 0 {
 			var err error
 			spool, err = NewBLU4Spool(dir, "lane56-host", key)
@@ -27,7 +33,7 @@ func TestBLU4SignedSiblingRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		status := []string{"FAILED", bStatus}
+		status := []string{cycle.a, cycle.b}
 		aliases := []string{"backend-a", "backend-b"}
 		var payloads [][]byte
 		for j, alias := range aliases {
@@ -38,7 +44,8 @@ func TestBLU4SignedSiblingRecovery(t *testing.T) {
 			t.Fatalf("aggregate files %v, error %v", files, err)
 		}
 		aggregate, digest := readCycle(t, files[0])
-		if aggregate.State != "firing" || aggregate.FactsDigest != factsOf(payloads[0]) ||
+		if aggregate.State != cycle.aggregateState || aggregate.Generation != uint64(i+1) ||
+			aggregate.FactsDigest != factsOf(payloads[0]) || aggregate.ObservationID != aliases[0]+strconv.Itoa(i) ||
 			(i > 0 && (aggregate.Parent == nil || *aggregate.Parent != previous)) {
 			t.Fatalf("unexpected aggregate %+v", aggregate)
 		}

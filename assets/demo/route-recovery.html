@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Which route actually recovered? · AntiFlock</title>
+<style>
+:root { color-scheme: dark; font: 17px/1.55 system-ui,sans-serif; color: #e4eef1; background: #10191e }
+body { max-width: 46rem; margin: auto; padding: clamp(1rem,5vw,3rem) }
+header { color: #92d7cd } h1 { font-size: clamp(2rem,6vw,3.4rem); line-height: 1.05; margin: .45em 0 }
+h2 { font-size: 1.55rem; margin: .2em 0 } p { max-width: 62ch } select { font: inherit; padding: .35em }
+section { margin: 1.5rem 0; padding: 1rem 1.3rem; background: #192831; border-radius: .6rem }
+details { padding: .7rem 0; border-top: 1px solid #49616b } summary { cursor: pointer }
+pre { font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere } small { color: #b3c4cb }
+:focus-visible { outline: 3px solid #9be7dc; outline-offset: 3px }
+</style>
+</head>
+<body>
+<header>AntiFlock · Offline replay</header>
+<main>
+<h1>Which route actually recovered?</h1>
+<p>Two routes lose trust. One recovers a second later. Follow route A’s warning through both signed checkpoints.</p>
+<label for="recovery">Route that recovered</label>
+<select id="recovery"><option value="B">Route B</option><option value="A">Route A</option></select>
+<section aria-live="polite" aria-atomic="true"><h2 id="verdict">Checking observations…</h2><p id="reason"></p></section>
+<h2>Signed timeline</h2>
+<div id="timeline"></div>
+<p><small>Synthetic routes, one fixture sensor, inventory generation 1. The selector loads a separately signed recording. Expand a checkpoint to inspect its signatures and source facts. The public fixture key is for this demonstration only.</small></p>
+<noscript>This replay needs JavaScript and an Ed25519-capable browser to verify the observations on your device.</noscript>
+</main>
+<!-- Synthetic recordings from AntiFlock b6dd6943f6d8481762b9829ca33a0238e87e8bbf.
+     BLU4Spool.EmitCycle at 1000/2000 ms, with the public cycleSpool and cycleRoute test fixtures. -->
+<script type="application/json" id="captures">{
+  "initial": {
+    "aggregate": "{\"signatures\":{\"Ed25519\":\"vmmb4Y4Te2qmn-yK0is6q2CCPCvhX5a2fWtChxzscjReNy1sAWUPO_LueIJE--RxtgMhUdMwvHNYrTnu8BLUCw\"},\"statement\":{\"at_ms\":1000,\"facts_digest\":\"sha256:39645f7a3755d2409c212577700f8ea8b0713950c35164c5ec760abd4568d32d\",\"generation\":1,\"host_id\":\"lane56-host\",\"observation_id\":\"route-A-1\",\"parent\":null,\"plane\":\"route\",\"rule_id\":\"l0.health\",\"schema\":\"blu4.observation/v1\",\"signer\":\"route-probe\",\"signer_key_fingerprint\":\"sha256:fdcf1ac87b2163476b67177500a244243c709d176ea11bb80e23f483bf3c7213\",\"state\":\"firing\"}}",
+    "facts": [
+      "{\"capture_origin\":\"route-probe\",\"fields\":{\"address_family\":\"ipv4\",\"asn_provenance\":\"UNAVAILABLE\",\"asns\":[],\"duration_ms\":5,\"endpoint_alias\":\"A\",\"hops\":[],\"path_status\":\"FAILED\"},\"observation_id\":\"route-A-1\",\"resource_generation\":1,\"schema\":\"antiflock.l0-observation/v1\",\"source_type\":\"route\"}",
+      "{\"capture_origin\":\"route-probe\",\"fields\":{\"address_family\":\"ipv4\",\"asn_provenance\":\"UNAVAILABLE\",\"asns\":[],\"duration_ms\":5,\"endpoint_alias\":\"B\",\"hops\":[],\"path_status\":\"FAILED\"},\"observation_id\":\"route-B-1\",\"resource_generation\":1,\"schema\":\"antiflock.l0-observation/v1\",\"source_type\":\"route\"}"
+    ],
+    "samples": [
+      {
+        "statement": {
+          "address_family": "ipv4",
+          "aggregate_digest": "sha256:590c9bd21e29704fbd856214c9e11010b4f2a240fc202b0944a0cef26d3f3247",
+          "capture_origin": "route-probe",
+          "endpoint_alias": "A",
+          "facts_digest": "sha256:39645f7a3755d2409c212577700f8ea8b0713950c35164c5ec760abd4568d32d",
+          "host_id": "lane56-host",
+          "inventory_generation": "1",
+          "observation_id": "route-A-1",
+          "path_status": "FAILED",
+          "schema": "antiflock.blu4-route-target/v1"
+        },
+        "signature": "MFPNdMqRgU3dzNNgPk0txPjNIz6hJZIsJUThTx2o4X3o8pDqVSGva_u5kLxgz9xRGjTFSST-RMnNRWKGOihdAg"
+      },
+      {
+        "statement": {
+          "address_family": "ipv4",
+          "aggregate_digest": "sha256:590c9bd21e29704fbd856214c9e11010b4f2a240fc202b0944a0cef26d3f3247",
+          "capture_origin": "route-probe",
+          "endpoint_alias": "B",
+          "facts_digest": "sha256:fd5491eab4450a1bdf1810b86c50921d327b61508c5433a0b3396b87ce9d6517",
+          "host_id": "lane56-host",
+          "inventory_generation": "1",
+          "observation_id": "route-B-1",
+          "path_status": "FAILED",
+          "schema": "antiflock.blu4-route-target/v1"
+        },
+        "signature": "mEhyiFaqrmtrrjWyZv9HANfd2M7kH8KmGvYKL6i3-vWqe3qY4PdH7PJlx0KclA9pl7esvAkb7gF8T4gZaRxdDQ"
+      }
+    ]
+  },
+  "A": {
+    "aggregate": "{\"signatures\":{\"Ed25519\":\"bkHS3eIs10JMWA_-nFf-rwFkzztoWH3z0He7eiH-ct-4xYjkHDmkW6lvdo5XhYY90mtxsEsMNaLKSFia10ArCg\"},\"statement\":{\"at_ms\":2000,\"facts_digest\":\"sha256:a76113fac1595ccc55c67944297e71ae18b34067e5aef822095d385601d30c52\",\"generation\":2,\"host_id\":\"lane56-host\",\"observation_id\":\"route-B-2\",\"parent\":\"sha256:590c9bd21e29704fbd856214c9e11010b4f2a240fc202b0944a0cef26d3f3247\",\"plane\":\"route\",\"rule_id\":\"l0.health\",\"schema\":\"blu4.observation/v1\",\"signer\":\"route-probe\",\"signer_key_fingerprint\":\"sha256:fdcf1ac87b2163476b67177500a244243c709d176ea11bb80e23f483bf3c7213\",\"state\":\"firing\"}}",
+    "facts": [
+      "{\"capture_origin\":\"route-probe\",\"fields\":{\"address_family\":\"ipv4\",\"asn_provenance\":\"UNAVAILABLE\",\"asns\":[0],\"duration_ms\":5,\"endpoint_alias\":\"A\",\"hops\":[\"sha256:abababababababababababababababababababababababababababababababab\"],\"path_status\":\"COMPLETE\"},\"observation_id\":\"route-A-2\",\"resource_generation\":1,\"schema\":\"antiflock.l0-observation/v1\",\"source_type\":\"route\"}",
+      "{\"capture_origin\":\"route-probe\",\"fields\":{\"address_family\":\"ipv4\",\"asn_provenance\":\"UNAVAILABLE\",\"asns\":[],\"duration_ms\":5,\"endpoint_alias\":\"B\",\"hops\":[],\"path_status\":\"FAILED\"},\"observation_id\":\"route-B-2\",\"resource_generation\":1,\"schema\":\"antiflock.l0-observation/v1\",\"source_type\":\"route\"}"
+    ],
+    "samples": [
+      {
+        "statement": {
+          "address_family": "ipv4",
+          "aggregate_digest": "sha256:17cea616958a97d30d82660883a011136a5132f86dc0b4f28f5d62618c0080c4",
+          "capture_origin": "route-probe",
+          "endpoint_alias": "A",
+          "facts_digest": "sha256:7e3fa2b7598f05bc50b5270e087beb4ca15f609bdd2aea5ba0f124423c850b19",
+          "host_id": "lane56-host",
+          "inventory_generation": "1",
+          "observation_id": "route-A-2",
+          "path_status": "COMPLETE",
+          "schema": "antiflock.blu4-route-target/v1"
+        },
+        "signature": "fjL0OpWxMtr02I8sotx78rScLF5S8YaCWNlVUkvg_LVFESqNnQY3Bypa7STN5EM2m5WAdhZyaAJWgeNh85QrCw"
+      },
+      {
+        "statement": {
+          "address_family": "ipv4",
+          "aggregate_digest": "sha256:17cea616958a97d30d82660883a011136a5132f86dc0b4f28f5d62618c0080c4",
+          "capture_origin": "route-probe",
+          "endpoint_alias": "B",
+          "facts_digest": "sha256:a76113fac1595ccc55c67944297e71ae18b34067e5aef822095d385601d30c52",
+          "host_id": "lane56-host",
+          "inventory_generation": "1",
+          "observation_id": "route-B-2",
+          "path_status": "FAILED",
+          "schema": "antiflock.blu4-route-target/v1"
+        },
+        "signature": "xG-Pp8qu0LFbv3i8nR9d7KTfWr4n3j1JF9dRgp_oAIXo2Wf3-WLa4V5Ek5D6jC6Lqu6Ml1arxnRqps4-_C3VCg"
+      }
+    ]
+  },
+  "B": {
+    "aggregate": "{\"signatures\":{\"Ed25519\":\"eZ_uf0rQ_eROT31FAFDTw-ivskoA3uCg3Spv6blfObgR--D3cUGNMCi-BEzfCHmtwcyFgQFof4KzEtacPMl8Ag\"},\"statement\":{\"at_ms\":2000,\"facts_digest\":\"sha256:0335bf0472ed5c4da5b722b4b3052a34e37b073b3726cb0288358a3cb99dea2b\",\"generation\":2,\"host_id\":\"lane56-host\",\"observation_id\":\"route-A-2\",\"parent\":\"sha256:590c9bd21e29704fbd856214c9e11010b4f2a240fc202b0944a0cef26d3f3247\",\"plane\":\"route\",\"rule_id\":\"l0.health\",\"schema\":\"blu4.observation/v1\",\"signer\":\"route-probe\",\"signer_key_fingerprint\":\"sha256:fdcf1ac87b2163476b67177500a244243c709d176ea11bb80e23f483bf3c7213\",\"state\":\"firing\"}}",
+    "facts": [
+      "{\"capture_origin\":\"route-probe\",\"fields\":{\"address_family\":\"ipv4\",\"asn_provenance\":\"UNAVAILABLE\",\"asns\":[],\"duration_ms\":5,\"endpoint_alias\":\"A\",\"hops\":[],\"path_status\":\"FAILED\"},\"observation_id\":\"route-A-2\",\"resource_generation\":1,\"schema\":\"antiflock.l0-observation/v1\",\"source_type\":\"route\"}",
+      "{\"capture_origin\":\"route-probe\",\"fields\":{\"address_family\":\"ipv4\",\"asn_provenance\":\"UNAVAILABLE\",\"asns\":[0],\"duration_ms\":5,\"endpoint_alias\":\"B\",\"hops\":[\"sha256:abababababababababababababababababababababababababababababababab\"],\"path_status\":\"COMPLETE\"},\"observation_id\":\"route-B-2\",\"resource_generation\":1,\"schema\":\"antiflock.l0-observation/v1\",\"source_type\":\"route\"}"
+    ],
+    "samples": [
+      {
+        "statement": {
+          "address_family": "ipv4",
+          "aggregate_digest": "sha256:d62c9f59704f9e131fec4bf4205342e5f910ac0ec0aa80d3d72f3ee078e7dd3e",
+          "capture_origin": "route-probe",
+          "endpoint_alias": "A",
+          "facts_digest": "sha256:0335bf0472ed5c4da5b722b4b3052a34e37b073b3726cb0288358a3cb99dea2b",
+          "host_id": "lane56-host",
+          "inventory_generation": "1",
+          "observation_id": "route-A-2",
+          "path_status": "FAILED",
+          "schema": "antiflock.blu4-route-target/v1"
+        },
+        "signature": "KVdb62LG507ooZ0xk1Es5OVXv2BEHNt6dXxa13PMTfwTvILgxa9fmdcxXHkjx1QXH2XzHHQeWZJoJ1ytK9cEDg"
+      },
+      {
+        "statement": {
+          "address_family": "ipv4",
+          "aggregate_digest": "sha256:d62c9f59704f9e131fec4bf4205342e5f910ac0ec0aa80d3d72f3ee078e7dd3e",
+          "capture_origin": "route-probe",
+          "endpoint_alias": "B",
+          "facts_digest": "sha256:bc3153fa8a74bd909d576f20e12e7255ed43ed574f9cde47f62bcc1d81859f5d",
+          "host_id": "lane56-host",
+          "inventory_generation": "1",
+          "observation_id": "route-B-2",
+          "path_status": "COMPLETE",
+          "schema": "antiflock.blu4-route-target/v1"
+        },
+        "signature": "NquhhFMbMdR9kXpxZbS6Tfo8BNNM776VbvC2ZLgPvE_Jr-TLTjsZpMriTUK3kkJwSkMPp5PFLZvVIg9xmprZAQ"
+      }
+    ]
+  }
+}</script>
+<script id="verifier">
+"use strict";
+// These pins belong to the producer's public test identity.
+const publicKey = "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik";
+const fingerprint = "sha256:fdcf1ac87b2163476b67177500a244243c709d176ea11bb80e23f483bf3c7213";
+const encoder = new TextEncoder();
+
+function requireFact(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function decode64(text) {
+  return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+}
+async function digest(text) {
+  const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(text));
+  return "sha256:" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+}
+// Both signed statement types have flat ASCII fields in the producer's canonical order.
+async function verifySignature(key, statement, signature, schema) {
+  requireFact(statement.schema === schema, "Unexpected statement type");
+  const message = encoder.encode(schema + "\0" + JSON.stringify(statement, Object.keys(statement).sort()));
+  requireFact(await crypto.subtle.verify("Ed25519", key, decode64(signature), message), "Signature did not verify");
+}
+
+async function verifyReplay(cycles) {
+  const key = await crypto.subtle.importKey("raw", decode64(publicKey), "Ed25519", false, ["verify"]);
+  requireFact(cycles.length === 2, "Expected two checkpoints");
+  const rows = [];
+  let parent = null;
+  let previousTime = 0;
+  for (const cycle of cycles) {
+    const aggregate = JSON.parse(cycle.aggregate);
+    const head = aggregate.statement;
+    await verifySignature(key, head, aggregate.signatures.Ed25519, "blu4.observation/v1");
+    requireFact(head.parent === parent && head.generation === rows.length + 1 && head.at_ms > previousTime,
+      "Checkpoint order or parent mismatch");
+    requireFact(head.host_id === "lane56-host" && head.signer === "route-probe" &&
+      head.signer_key_fingerprint === fingerprint && head.plane === "route" && head.rule_id === "l0.health",
+      "Unexpected host, signer or rule");
+    parent = await digest(cycle.aggregate);
+    previousTime = head.at_ms;
+    requireFact(cycle.facts.length === 2 && cycle.samples.length === 2, "Missing target evidence");
+    const statuses = new Map();
+    let matchedAggregate = false;
+    for (const [index, sample] of cycle.samples.entries()) {
+      const s = sample.statement;
+      await verifySignature(key, s, sample.signature, "antiflock.blu4-route-target/v1");
+      const raw = cycle.facts[index];
+      const fact = JSON.parse(raw);
+      requireFact(s.aggregate_digest === parent && s.facts_digest === await digest(raw), "Evidence digest mismatch");
+      requireFact(s.host_id === head.host_id && s.capture_origin === head.signer &&
+        s.address_family === "ipv4" && s.inventory_generation === "1", "Evidence from another scope");
+      requireFact(fact.schema === "antiflock.l0-observation/v1" && fact.source_type === "route" &&
+        fact.capture_origin === s.capture_origin && fact.observation_id === s.observation_id &&
+        String(fact.resource_generation) === s.inventory_generation && fact.fields.address_family === s.address_family &&
+        fact.fields.endpoint_alias === s.endpoint_alias && fact.fields.path_status === s.path_status,
+        "Target record differs from source observation");
+      requireFact(["A", "B"].includes(s.endpoint_alias) && !statuses.has(s.endpoint_alias) &&
+        ["FAILED", "COMPLETE"].includes(s.path_status), "Missing, repeated or indeterminate route");
+      statuses.set(s.endpoint_alias, s.path_status);
+      if (s.observation_id === head.observation_id && s.facts_digest === head.facts_digest &&
+          s.path_status === "FAILED") matchedAggregate = true;
+    }
+    requireFact(matchedAggregate && head.state === "firing", "Aggregate missing its fault observation");
+    rows.push({time:head.at_ms, a:statuses.get("A"), b:statuses.get("B"), aggregate, samples:cycle.samples, facts:cycle.facts.map(s => JSON.parse(s))});
+  }
+  requireFact(rows[0].a === "FAILED" && rows[0].b === "FAILED", "Initial faults missing");
+  requireFact((rows[1].a === "COMPLETE") !== (rows[1].b === "COMPLETE"), "Expected exactly one recovery");
+  return rows;
+}
+</script>
+<script>
+const captures = JSON.parse(document.getElementById("captures").textContent);
+const select = document.getElementById("recovery");
+const title = document.getElementById("verdict");
+const reason = document.getElementById("reason");
+const timeline = document.getElementById("timeline");
+let revision = 0;
+async function replay() {
+  const current = ++revision;
+  const choice = select.value;
+  title.textContent = "Checking observations…";
+  reason.textContent = "";
+  timeline.replaceChildren();
+  try {
+    const rows = await verifyReplay([captures.initial, captures[choice]]);
+    if (current !== revision) return;
+    const closed = rows[1].a === "COMPLETE";
+    requireFact((closed ? "A" : "B") === choice, "Recording and selected route disagree");
+    for (const row of rows) {
+      const entry = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = (row.time / 1000) + " s · A " + row.a + " · B " + row.b;
+      const pre = document.createElement("pre");
+      pre.textContent = JSON.stringify({aggregate:row.aggregate, signedTargetSamples:row.samples, sourceFacts:row.facts}, null, 2);
+      entry.append(summary, pre);
+      timeline.append(entry);
+    }
+    title.textContent = closed ? "Route A’s warning clears" : "Route A’s warning stays open";
+    reason.textContent = closed ? "A has its own verified recovery. B is still faulty, so the sensor’s aggregate warning stays open." :
+      "B has its own verified recovery. A’s later sample still reports a fault, so B cannot clear A’s warning.";
+  } catch (error) {
+    if (current !== revision) return;
+    timeline.replaceChildren();
+    title.textContent = "Unable to verify this replay";
+    reason.textContent = "Try a current browser with Ed25519 support. " + error.message;
+  }
+}
+select.addEventListener("change", replay);
+replay();
+</script>
+</body>
+</html>

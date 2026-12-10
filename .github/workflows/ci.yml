@@ -76,6 +76,8 @@ jobs:
             apps/web/package-lock.json
             apps/aether-demo/package-lock.json
             sdk/typescript/package-lock.json
+      - name: Check the downloadable route replay
+        run: python3 scripts/package-route-replay.py --check
       - name: Install, build, lint, and test every JavaScript workspace
         run: node scripts/verify.mjs --section javascript --install
 

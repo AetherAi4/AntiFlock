@@ -18,7 +18,7 @@ function check(label, passed) {
 
 check(
   "Tooling tests",
-  runStep("Tooling tests", process.execPath, ["--test", "scripts/dev-environment.test.mjs"], {
+  runStep("Tooling tests", process.execPath, ["--test", "scripts/dev-environment.test.mjs", "tests/route-recovery.test.mjs"], {
     timeout: 300_000,
   }),
 );

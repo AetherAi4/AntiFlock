@@ -116,26 +116,33 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 	if loop.config.L0Route != nil {
 		routes, err := loop.config.L0Route.Collect(ctx)
 		if err != nil {
-			// Still say the sensor is running and that collection failed, so a coverage map shows the
-			// plane as degraded rather than going blind with no reason.
-			loop.blu4Heartbeat(false, true)
-			return err
+			return errors.Join(err, loop.blu4Heartbeat(false, true))
 		}
 		observations = append(observations, routes...)
 		if loop.config.BLU4 != nil {
-			// A spool failure never blocks event submission; it is reported after the drain.
-			spoolOK := true
+			// One BLU4 observation per plane for the whole cycle, not one per route target: a healthy
+			// target must not read as the sensor withdrawing a failing one. A spool failure never
+			// blocks event submission; it is reported after the drain.
+			payloads := make([][]byte, 0, len(routes))
+			var cycleAt time.Time
 			for _, route := range routes {
 				value, ok := route.Payload.(*wrapperspb.BytesValue)
 				if !ok {
 					continue
 				}
-				if _, err := loop.config.BLU4.Emit(value.GetValue(), route.ObservedAt); err != nil {
+				payloads = append(payloads, value.GetValue())
+				if route.ObservedAt.After(cycleAt) {
+					cycleAt = route.ObservedAt
+				}
+			}
+			spoolOK := len(payloads) != 0 && len(payloads) == len(routes)
+			if spoolOK {
+				if _, err := loop.config.BLU4.EmitCycle(payloads, cycleAt); err != nil {
 					spoolOK = false
 					collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 spool: %w", err))
 				}
 			}
-			if err := loop.blu4Heartbeat(true, spoolOK); err != nil {
+			if err := loop.blu4Heartbeat(len(payloads) != 0, spoolOK); err != nil {
 				collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 heartbeat: %w", err))
 			}
 		}

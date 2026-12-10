@@ -217,15 +217,68 @@ func SealBLU4Observation(key ed25519.PrivateKey, signer string, obs BLU4Observat
 	return envelope, "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
+// BLU4L0Severity ranks one enrolled antiflock.l0-observation/v1 payload for the l0.health rule.
+// Zero is healthy; anything above zero is firing, and a higher number is a worse failure:
+//
+//	route: COMPLETE 0, INCOMPLETE 1, FAILED 2.
+//	host:  READY 0, UNAVAILABLE 2.
+//	app:   HTTP 200..399 0, anything else 2.
+//
+// A sensor that probes several targets in one cycle uses it to report one state for the cycle: the
+// worst target's (see BLU4Spool.EmitCycle).
+func BLU4L0Severity(payload []byte) (int, error) {
+	if validateL0(payload) != nil {
+		return 0, errBLU4
+	}
+	var obs L0Observation
+	if json.Unmarshal(payload, &obs) != nil {
+		return 0, errBLU4
+	}
+	return blu4L0Severity(obs)
+}
+
+func blu4L0Severity(obs L0Observation) (int, error) {
+	switch obs.SourceType {
+	case "route":
+		var f L0RouteFields
+		if json.Unmarshal(obs.Fields, &f) != nil {
+			return 0, errBLU4
+		}
+		switch f.PathStatus {
+		case "COMPLETE":
+			return 0, nil
+		case "INCOMPLETE":
+			return 1, nil
+		}
+		return 2, nil
+	case "host":
+		var f L0HostFields
+		if json.Unmarshal(obs.Fields, &f) != nil {
+			return 0, errBLU4
+		}
+		if f.Health == "READY" {
+			return 0, nil
+		}
+		return 2, nil
+	case "app":
+		var f L0AppFields
+		if json.Unmarshal(obs.Fields, &f) != nil {
+			return 0, errBLU4
+		}
+		if f.HTTPStatus >= 200 && f.HTTPStatus < 400 {
+			return 0, nil
+		}
+		return 2, nil
+	}
+	return 0, errBLU4
+}
+
 // BLU4FromL0 maps one enrolled antiflock.l0-observation/v1 payload to a blu4.observation/v1.
 // The signer is the payload's capture origin, the plane its source type, and the payload bytes
 // stay with the producer: only their SHA-256 is public, as facts_digest.
 //
-// Every L0 source reports the one rule l0.health, so independent planes can agree about a host:
-//
-//	route: COMPLETE is healthy; INCOMPLETE and FAILED are firing.
-//	host:  READY is healthy; UNAVAILABLE is firing.
-//	app:   HTTP 200..399 is healthy; anything else is firing.
+// Every L0 source reports the one rule l0.health, so independent planes can agree about a host.
+// The state is healthy when BLU4L0Severity is zero and firing otherwise.
 func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *string, generation, atMS uint64) ([]byte, string, error) {
 	if validateL0(payload) != nil {
 		return nil, "", errBLU4
@@ -234,34 +287,13 @@ func BLU4FromL0(key ed25519.PrivateKey, hostID string, payload []byte, parent *s
 	if json.Unmarshal(payload, &obs) != nil {
 		return nil, "", errBLU4
 	}
+	severity, err := blu4L0Severity(obs)
+	if err != nil {
+		return nil, "", err
+	}
 	state := "firing"
-	switch obs.SourceType {
-	case "route":
-		var f L0RouteFields
-		if json.Unmarshal(obs.Fields, &f) != nil {
-			return nil, "", errBLU4
-		}
-		if f.PathStatus == "COMPLETE" {
-			state = "healthy"
-		}
-	case "host":
-		var f L0HostFields
-		if json.Unmarshal(obs.Fields, &f) != nil {
-			return nil, "", errBLU4
-		}
-		if f.Health == "READY" {
-			state = "healthy"
-		}
-	case "app":
-		var f L0AppFields
-		if json.Unmarshal(obs.Fields, &f) != nil {
-			return nil, "", errBLU4
-		}
-		if f.HTTPStatus >= 200 && f.HTTPStatus < 400 {
-			state = "healthy"
-		}
-	default:
-		return nil, "", errBLU4
+	if severity == 0 {
+		state = "healthy"
 	}
 	sum := sha256.Sum256(payload)
 	return SealBLU4Observation(key, obs.CaptureOrigin, BLU4Observation{

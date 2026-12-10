@@ -1,0 +1,40 @@
+{
+  "queries": {
+    "process_starts": {
+      "query": "SELECT eid, pid, time FROM process_events LIMIT 1025",
+      "interval": 60,
+      "removed": false,
+      "platform": "linux"
+    },
+    "processes_first_seen": {
+      "query": "SELECT pid, start_time FROM processes WHERE start_time >= 0 LIMIT 1025",
+      "interval": 60,
+      "removed": false,
+      "platform": "linux"
+    },
+    "listening_first_seen": {
+      "query": "SELECT pid, port, protocol, family, socket FROM listening_ports WHERE port > 0 AND protocol IN (6, 17) LIMIT 1025",
+      "interval": 60,
+      "removed": false,
+      "platform": "linux"
+    },
+    "authentication_events": {
+      "query": "SELECT eid, type, time FROM user_events WHERE type IN (1100, 1101, 1112) LIMIT 1025",
+      "interval": 60,
+      "removed": false,
+      "platform": "linux"
+    },
+    "selected_file_events": {
+      "query": "SELECT eid, category, action, time FROM file_events WHERE category IN ('blu4_l0_app', 'blu4_l0_etc') LIMIT 1025",
+      "interval": 60,
+      "removed": false,
+      "platform": "linux"
+    },
+    "publisher_health": {
+      "query": "SELECT name, publisher, type, subscriptions, active, events, refreshes FROM osquery_events LIMIT 1025",
+      "interval": 60,
+      "snapshot": true,
+      "platform": "linux"
+    }
+  }
+}

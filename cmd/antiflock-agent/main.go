@@ -11,9 +11,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DBarr3/AntiFlock/adapters/mesh/headscale"
@@ -28,7 +30,12 @@ import (
 )
 
 func main() {
-	if err := run(context.Background(), os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	// SIGINT and SIGTERM (a service manager's stop) cancel the run, so the agent loop returns cleanly and can sign
+	// its BLU4 stop record. A second signal kills the process as before.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -92,6 +99,11 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	agentTokenFile := flags.String("agent-token-file", "", "optional private bearer-token file (loopback/demo only)")
 	nodeKeyFile := flags.String("node-key-file", "", "private Ed25519 seed created during enrollment")
 	queueDirectory := flags.String("queue-dir", "", "private durable queue directory")
+	l0RouteInventory := flags.String("l0-route-inventory", "", "private approved L0 route inventory (mTLS submit only)")
+	l0ASNFile := flags.String("l0-asn-catalog", "", "optional local L0 ASN catalog")
+	l0ASNPin := flags.String("l0-asn-pin", "", "SHA-256 pin for the local L0 ASN catalog")
+	blu4SpoolDir := flags.String("blu4-spool-dir", "", "optional private directory for BLU4 contract v1 observations from L0 (route inventory only)")
+	blu4HostID := flags.String("blu4-host-id", "", "host ID named in each BLU4 observation (with --blu4-spool-dir)")
 	interval := flags.Duration("interval", 30*time.Second, "continuous collection interval for --submit")
 	once := flags.Bool("once", false, "perform one durable collection/submission cycle and exit")
 	clientCertificate := flags.String("client-cert", "", "approved node client certificate PEM for mTLS")
@@ -128,6 +140,52 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	})
 	if err != nil {
 		return err
+	}
+	if (*l0ASNFile == "") != (*l0ASNPin == "") || (*l0ASNFile != "" && *l0RouteInventory == "") {
+		return errors.New("L0 ASN catalog and pin require the route inventory")
+	}
+	var l0Route *collectors.L0RouteCollector
+	if *l0RouteInventory != "" {
+		if !*submit || *clientCertificate == "" || *agentTokenFile != "" || *interval != time.Minute {
+			return errors.New("L0 route inventory requires mTLS submission and a 60-second interval")
+		}
+		if err := validateRegularFile(*l0RouteInventory, true); err != nil {
+			return errors.New("L0 route inventory must be private and regular")
+		}
+		file, err := os.Open(*l0RouteInventory)
+		if err != nil {
+			return errors.New("read L0 route inventory")
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, 4097))
+		file.Close()
+		if err != nil {
+			return errors.New("read L0 route inventory")
+		}
+		l0Route, err = collectors.NewL0RouteCollector(raw)
+		if err != nil {
+			return err
+		}
+		if *l0ASNFile != "" {
+			if err := validateRegularFile(*l0ASNFile, true); err != nil {
+				return errors.New("L0 ASN catalog must be private and regular")
+			}
+			catalog, err := os.Open(*l0ASNFile)
+			if err != nil {
+				return errors.New("read L0 ASN catalog")
+			}
+			encoded, err := io.ReadAll(io.LimitReader(catalog, 1<<20+1))
+			catalog.Close()
+			if err != nil {
+				return errors.New("read L0 ASN catalog")
+			}
+			l0Route, err = l0Route.WithASNCatalog(encoded, *l0ASNPin)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if (*blu4SpoolDir == "") != (*blu4HostID == "") || (*blu4SpoolDir != "" && l0Route == nil) {
+		return errors.New("BLU4 spool needs --blu4-host-id and the L0 route inventory")
 	}
 	if *submit {
 		if strings.TrimSpace(*coreURL) == "" || strings.TrimSpace(*deploymentID) == "" || strings.TrimSpace(*nodeKeyFile) == "" || strings.TrimSpace(*queueDirectory) == "" {
@@ -216,9 +274,20 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		default:
 			return errors.New("mesh-provider must be none, tailscale, or headscale")
 		}
+		var blu4Spool *collectors.BLU4Spool
+		if *blu4SpoolDir != "" {
+			nodeKey, err := agentruntime.LoadNodeKey(*nodeKeyFile)
+			if err != nil {
+				return err
+			}
+			if blu4Spool, err = collectors.NewBLU4Spool(*blu4SpoolDir, *blu4HostID, nodeKey); err != nil {
+				return err
+			}
+		}
 		loop, err := agentruntime.NewLoop(agentruntime.LoopConfig{
 			DeploymentID: *deploymentID, NodeID: *nodeID, BootID: *bootID, Interval: *interval,
-			Collector: source, Queue: queue, Signer: signer, Submitter: submitter,
+			Collector: source, Queue: queue, Signer: signer, Submitter: submitter, L0Route: l0Route,
+			BLU4: blu4Spool,
 		})
 		if err != nil {
 			return err

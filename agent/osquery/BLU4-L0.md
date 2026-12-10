@@ -1,0 +1,7 @@
+# BLU4 L0 osquery pack v1
+
+This opt-in pack is for Linux host qualification. Include it in an existing, approved osqueryd configuration. Define only the approved application and selected /etc file scopes under the file path categories `blu4_l0_app` and `blu4_l0_etc`. The repository supplies no live paths, host identifiers or audit configuration.
+
+The process event table is event-backed. The processes and listening ports tables provide differential snapshot evidence. Their initial populations seed a baseline and never represent historical starts or new listens. Authentication selects audit event types rather than messages or account strings. File changes retain category and operation without path. The queries omit command arguments, environment, accounts, addresses and file contents. Retain the narrow local query results only in private custody.
+
+On each installed host, record the osquery build, config and pack digest, actual publisher and subscriber state, and the result of a benign controlled event for each admitted event table. The publisher health query runs independently of diff rows. A quiet publisher contributes health only when the receiver has verified it is active and the scheduled collection has succeeded. A query limit hit or publisher loss marks coverage unavailable. Enabling or changing Linux Audit needs the host owner's existing audit policy and change controls. The pack alone provides no installed publisher receipt. Forwarding its health and diff results to the signed host profile requires an enrolled producer adapter.

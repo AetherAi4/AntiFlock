@@ -9,6 +9,7 @@ import (
 
 	"github.com/DBarr3/AntiFlock/agent/collectors"
 	antiflockv1 "github.com/DBarr3/AntiFlock/api/gen/go/antiflock/v1"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // Collector is the narrow, read-only observation source consumed by Loop.
@@ -35,6 +36,8 @@ type LoopConfig struct {
 	BootID       string
 	Interval     time.Duration
 	Collector    Collector
+	L0Route      *collectors.L0RouteCollector
+	BLU4         *collectors.BLU4Spool
 	Queue        *Queue
 	Signer       collectors.EventSigner
 	Submitter    Submitter
@@ -56,6 +59,9 @@ func NewLoop(config LoopConfig) (*Loop, error) {
 	}
 	if config.Interval == 0 {
 		config.Interval = 30 * time.Second
+	}
+	if config.L0Route != nil && config.Interval != time.Minute {
+		return nil, errors.New("L0 route collection requires a 60-second interval")
 	}
 	if config.Interval < time.Second || config.Interval > 24*time.Hour {
 		return nil, errors.New("agent collection interval must be between one second and 24 hours")
@@ -79,15 +85,20 @@ func (loop *Loop) Run(ctx context.Context) error {
 		return errors.New("agent loop is required")
 	}
 	for {
+		started := time.Now()
 		_ = loop.RunOnce(ctx)
 		if ctx.Err() != nil {
-			return nil
+			return loop.blu4Stop()
 		}
-		timer := time.NewTimer(loop.config.Interval)
+		delay := loop.config.Interval
+		if loop.config.L0Route != nil {
+			delay = max(0, delay-time.Since(started))
+		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil
+			return loop.blu4Stop()
 		case <-timer.C:
 		}
 	}
@@ -97,11 +108,38 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 	if loop == nil {
 		return errors.New("agent loop is required")
 	}
-	collection, err := loop.config.Collector.Collect(ctx)
-	if err != nil {
-		return fmt.Errorf("collect agent metadata: %w", err)
+	collection, collectionErr := loop.config.Collector.Collect(ctx)
+	if collectionErr != nil && loop.config.L0Route == nil {
+		return fmt.Errorf("collect agent metadata: %w", collectionErr)
 	}
 	observations := collection.Observations()
+	if loop.config.L0Route != nil {
+		routes, err := loop.config.L0Route.Collect(ctx)
+		if err != nil {
+			// Still say the sensor is running and that collection failed, so a coverage map shows the
+			// plane as degraded rather than going blind with no reason.
+			loop.blu4Heartbeat(false, true)
+			return err
+		}
+		observations = append(observations, routes...)
+		if loop.config.BLU4 != nil {
+			// A spool failure never blocks event submission; it is reported after the drain.
+			spoolOK := true
+			for _, route := range routes {
+				value, ok := route.Payload.(*wrapperspb.BytesValue)
+				if !ok {
+					continue
+				}
+				if _, err := loop.config.BLU4.Emit(value.GetValue(), route.ObservedAt); err != nil {
+					spoolOK = false
+					collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 spool: %w", err))
+				}
+			}
+			if err := loop.blu4Heartbeat(true, spoolOK); err != nil {
+				collectionErr = errors.Join(collectionErr, fmt.Errorf("BLU4 heartbeat: %w", err))
+			}
+		}
+	}
 	entries := make([]QueueEntry, 0, len(observations))
 	for _, observation := range observations {
 		event, priority, buildErr := loop.builder.Build(ctx, observation)
@@ -115,7 +153,10 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 			return fmt.Errorf("persist agent collection: %w", err)
 		}
 	}
-	return loop.drain(ctx)
+	if err := loop.drain(ctx); err != nil {
+		return err
+	}
+	return collectionErr
 }
 
 func (loop *Loop) drain(ctx context.Context) error {
@@ -136,4 +177,26 @@ func (loop *Loop) drain(ctx context.Context) error {
 			return fmt.Errorf("acknowledge durable agent batch: %w", err)
 		}
 	}
+}
+
+// blu4Stop signs the route sensor's clean stop (Lane 113) once the loop is told to stop. A process that is killed
+// never gets here, so its chain simply ends and a coverage map shows the plane blind; one that stops cleanly shows
+// it stopped, with the time.
+func (loop *Loop) blu4Stop() error {
+	if loop.config.BLU4 == nil {
+		return nil
+	}
+	_, err := loop.config.BLU4.EmitStop("clean-shutdown", loop.config.Clock())
+	return err
+}
+
+// blu4Heartbeat writes the sensor kit heartbeat for every L0 origin in the BLU4 spool. It runs once per
+// cycle, so a coverage map over the spool uses an interval of twice the agent interval.
+func (loop *Loop) blu4Heartbeat(collected, spooled bool) error {
+	if loop.config.BLU4 == nil {
+		return nil
+	}
+	_, err := loop.config.BLU4.EmitHealth(map[string]bool{"l0_collect": collected, "spool_write": spooled},
+		loop.config.Clock(), uint64(2*loop.config.Interval/time.Millisecond))
+	return err
 }

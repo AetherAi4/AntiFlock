@@ -88,7 +88,7 @@ func (loop *Loop) Run(ctx context.Context) error {
 		started := time.Now()
 		_ = loop.RunOnce(ctx)
 		if ctx.Err() != nil {
-			return nil
+			return loop.blu4Stop()
 		}
 		delay := loop.config.Interval
 		if loop.config.L0Route != nil {
@@ -98,7 +98,7 @@ func (loop *Loop) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil
+			return loop.blu4Stop()
 		case <-timer.C:
 		}
 	}
@@ -184,6 +184,17 @@ func (loop *Loop) drain(ctx context.Context) error {
 			return fmt.Errorf("acknowledge durable agent batch: %w", err)
 		}
 	}
+}
+
+// blu4Stop signs the route sensor's clean stop (Lane 113) once the loop is told to stop. A process that is killed
+// never gets here, so its chain simply ends and a coverage map shows the plane blind; one that stops cleanly shows
+// it stopped, with the time.
+func (loop *Loop) blu4Stop() error {
+	if loop.config.BLU4 == nil {
+		return nil
+	}
+	_, err := loop.config.BLU4.EmitStop("clean-shutdown", loop.config.Clock())
+	return err
 }
 
 // blu4Heartbeat writes the sensor kit heartbeat for every L0 origin in the BLU4 spool. It runs once per

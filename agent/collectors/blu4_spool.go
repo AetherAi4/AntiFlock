@@ -42,6 +42,12 @@ type blu4Head struct {
 // failed, never healthy, so a receiver can never count it as host evidence.
 const BLU4HealthRule = "blu4.sensor-health"
 
+// BLU4StopRule is the sensor's signed clean stop (Predator docs/research/blu4-stop-records-v1.md, Lane 113): the
+// last observation in each origin's chain when the agent is told to stop. Always quiet, never healthy, so it is never
+// host evidence. A coverage map shows the cell stopped, with this record's time; a sensor that goes silent without
+// one stays blind.
+const BLU4StopRule = "blu4.sensor-stop"
+
 // NewBLU4Spool requires an existing private directory (no group or other permissions).
 func NewBLU4Spool(dir, hostID string, key ed25519.PrivateKey) (*BLU4Spool, error) {
 	info, err := os.Lstat(dir)
@@ -212,6 +218,68 @@ func (s *BLU4Spool) EmitHealth(checks map[string]bool, at time.Time, intervalMS 
 		envelope, digest, err := model.SealBLU4Observation(s.key, origin, model.BLU4Observation{
 			Parent: &parent, Generation: generation, ObservationID: fmt.Sprintf("health-%d", generation),
 			HostID: s.host, Plane: previous.Plane, RuleID: BLU4HealthRule, State: healthState, AtMS: atMS,
+			FactsDigest: "sha256:" + hex.EncodeToString(sum[:]),
+		})
+		if err != nil {
+			return written, err
+		}
+		name := filepath.Join(s.dir, fmt.Sprintf("%s-%020d.json", origin, generation))
+		if err := blu4WriteFile(name, envelope); err != nil {
+			return written, err
+		}
+		state[origin] = blu4Head{Generation: generation, Head: digest, Plane: previous.Plane, LastAtMS: atMS}
+		if err := s.writeState(statePath, state); err != nil {
+			return written, err
+		}
+		written = append(written, name)
+	}
+	return written, nil
+}
+
+// EmitStop writes one signed stop record for every capture origin that has emitted at least once, as the next
+// observation in that origin's chain, and returns the files. reason is a short word kept in the private facts
+// (clean-shutdown). Calling it again appends another stop: each is a real stop of the agent.
+func (s *BLU4Spool) EmitStop(reason string, at time.Time) ([]string, error) {
+	if !blu4SpoolOrigin.MatchString(reason) {
+		return nil, errors.New("BLU4 stop reason must be a short identifier")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	statePath := filepath.Join(s.dir, "state.json")
+	state, err := s.readState(statePath)
+	if err != nil {
+		return nil, err
+	}
+	origins := make([]string, 0, len(state))
+	for origin, head := range state {
+		if head.Plane != "" && head.Head != "" {
+			origins = append(origins, origin)
+		}
+	}
+	sort.Strings(origins)
+	var written []string
+	for _, origin := range origins {
+		previous := state[origin]
+		atMS := uint64(at.UnixMilli())
+		if atMS < previous.LastAtMS {
+			atMS = previous.LastAtMS // the chain's time never goes back
+		}
+		facts, err := model.BLU4Canonical(map[string]any{
+			"schema": "blu4.sensor-stop-facts/v1", "sensor_id": origin, "host_id": s.host, "reason": reason,
+		})
+		if err != nil {
+			return written, err
+		}
+		// Not a .json name: readers of the spool take every .json file but state.json as an envelope.
+		if err := blu4WriteFile(filepath.Join(s.dir, origin+".stop-facts"), facts); err != nil {
+			return written, err
+		}
+		sum := sha256.Sum256(facts)
+		parent := previous.Head
+		generation := previous.Generation + 1
+		envelope, digest, err := model.SealBLU4Observation(s.key, origin, model.BLU4Observation{
+			Parent: &parent, Generation: generation, ObservationID: fmt.Sprintf("stop-%d", generation),
+			HostID: s.host, Plane: previous.Plane, RuleID: BLU4StopRule, State: "quiet", AtMS: atMS,
 			FactsDigest: "sha256:" + hex.EncodeToString(sum[:]),
 		})
 		if err != nil {

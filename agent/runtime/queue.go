@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,10 +39,11 @@ type QueueEntry struct {
 }
 
 type queueState struct {
-	SchemaVersion string        `json:"schemaVersion"`
-	NodeID        string        `json:"nodeId"`
-	LastSequence  uint64        `json:"lastSequence"`
-	Events        []queuedEvent `json:"events"`
+	NativeStamps  map[string]collectors.NativeStamp `json:"nativeStamps,omitempty"`
+	SchemaVersion string                            `json:"schemaVersion"`
+	NodeID        string                            `json:"nodeId"`
+	LastSequence  uint64                            `json:"lastSequence"`
+	Events        []queuedEvent                     `json:"events"`
 }
 
 // QueueStatus is safe local operator metadata. It contains neither event
@@ -148,6 +150,16 @@ func (queue *Queue) Enqueue(ctx context.Context, event *antiflockv1.EventEnvelop
 // EnqueueBatch persists a complete collection cycle in one queue state update.
 // It never leaves a partial cycle behind when capacity or disk persistence fails.
 func (queue *Queue) EnqueueBatch(ctx context.Context, entries []QueueEntry) error {
+	return queue.enqueueNative(ctx, entries, nil)
+}
+
+func (queue *Queue) nativeStamps() map[string]collectors.NativeStamp {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	return maps.Clone(queue.state.NativeStamps)
+}
+
+func (queue *Queue) enqueueNative(ctx context.Context, entries []QueueEntry, stamps map[string]collectors.NativeStamp) error {
 	if queue == nil || len(entries) == 0 {
 		return errors.New("queue requires signed events")
 	}
@@ -171,11 +183,27 @@ func (queue *Queue) EnqueueBatch(ctx context.Context, entries []QueueEntry) erro
 		return errors.New("agent queue is full; telemetry is retained and collection must pause")
 	}
 	originalLength := len(queue.state.Events)
+	previous := queue.state.NativeStamps
+	if len(stamps) > 0 {
+		next := make(map[string]collectors.NativeStamp, len(previous)+len(stamps))
+		maps.Copy(next, previous)
+		for key, stamp := range stamps {
+			if stamp.AtNS <= next[key].AtNS {
+				return errors.New("stale native queue cursor")
+			}
+			next[key] = stamp
+		}
+		if len(next) > 128 {
+			return errors.New("native stream limit reached")
+		}
+		queue.state.NativeStamps = next
+	}
 	queue.state.Events = append(queue.state.Events, encoded...)
 	installed, err := queue.save()
 	if err != nil {
 		if !installed {
 			queue.state.Events = queue.state.Events[:originalLength]
+			queue.state.NativeStamps = previous
 		}
 		return err
 	}

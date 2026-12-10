@@ -42,6 +42,43 @@ func TestQueuePersistsSignedWireUntilAcknowledged(t *testing.T) {
 	}
 }
 
+func TestNativeCursorSurvivesRestartWithOriginalWire(t *testing.T) {
+	dir := t.TempDir()
+	q, err := OpenQueue(dir, "node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	seq, err := q.NextSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := QueueEntry{Event: &antiflockv1.EventEnvelope{Id: "one", NodeId: "node-1", BootId: "boot-1", Sequence: seq}, Priority: collectors.QueuePriorityObservation}
+	stamp := collectors.NativeStamp{AtNS: 42, Digest: "digest"}
+	updates := map[string]collectors.NativeStamp{"host:process_events": stamp}
+	if err := q.enqueueNative(ctx, []QueueEntry{entry}, updates); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Close(); err != nil {
+		t.Fatal(err)
+	}
+	q, err = OpenQueue(dir, "node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	if q.nativeStamps()["host:process_events"] != stamp {
+		t.Fatal("lost native cursor")
+	}
+	if err := q.enqueueNative(ctx, []QueueEntry{entry}, updates); err == nil {
+		t.Fatal("replay accepted")
+	}
+	batch, err := q.Batch(ctx, 4)
+	if err != nil || len(batch) != 1 || batch[0].GetId() != "one" {
+		t.Fatal("original queue changed")
+	}
+}
+
 func TestQueueDoesNotMixBootIDsInOneCoreBatch(t *testing.T) {
 	queue, err := OpenQueue(t.TempDir(), "node-1")
 	if err != nil {

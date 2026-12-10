@@ -37,6 +37,7 @@ type LoopConfig struct {
 	Interval     time.Duration
 	Collector    Collector
 	L0Route      *collectors.L0RouteCollector
+	L0Native     *collectors.L0NativeCollector
 	BLU4         *collectors.BLU4Spool
 	Queue        *Queue
 	Signer       collectors.EventSigner
@@ -60,7 +61,7 @@ func NewLoop(config LoopConfig) (*Loop, error) {
 	if config.Interval == 0 {
 		config.Interval = 30 * time.Second
 	}
-	if config.L0Route != nil && config.Interval != time.Minute {
+	if (config.L0Route != nil || config.L0Native != nil) && config.Interval != time.Minute {
 		return nil, errors.New("L0 route collection requires a 60-second interval")
 	}
 	if config.Interval < time.Second || config.Interval > 24*time.Hour {
@@ -91,7 +92,7 @@ func (loop *Loop) Run(ctx context.Context) error {
 			return loop.blu4Stop()
 		}
 		delay := loop.config.Interval
-		if loop.config.L0Route != nil {
+		if loop.config.L0Route != nil || loop.config.L0Native != nil {
 			delay = max(0, delay-time.Since(started))
 		}
 		timer := time.NewTimer(delay)
@@ -109,20 +110,16 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 		return errors.New("agent loop is required")
 	}
 	collection, collectionErr := loop.config.Collector.Collect(ctx)
-	if collectionErr != nil && loop.config.L0Route == nil {
+	if collectionErr != nil && loop.config.L0Route == nil && loop.config.L0Native == nil {
 		return fmt.Errorf("collect agent metadata: %w", collectionErr)
 	}
 	observations := collection.Observations()
 	if loop.config.L0Route != nil {
-		routes, err := loop.config.L0Route.Collect(ctx)
-		if err != nil {
-			// Still say the sensor is running and that collection failed, so a coverage map shows the
-			// plane as degraded rather than going blind with no reason.
-			loop.blu4Heartbeat(false, true)
-			return err
-		}
+		routes, routeErr := loop.config.L0Route.Collect(ctx)
 		observations = append(observations, routes...)
-		if loop.config.BLU4 != nil {
+		if routeErr != nil {
+			collectionErr = errors.Join(collectionErr, routeErr, loop.blu4Heartbeat(false, true))
+		} else if loop.config.BLU4 != nil {
 			// A spool failure never blocks event submission; it is reported after the drain.
 			spoolOK := true
 			for _, route := range routes {
@@ -140,6 +137,13 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 			}
 		}
 	}
+	var stamps map[string]collectors.NativeStamp
+	if loop.config.L0Native != nil {
+		rows, updates, err := loop.config.L0Native.Collect(ctx, loop.config.Queue.nativeStamps())
+		observations = append(observations, rows...)
+		stamps = updates
+		collectionErr = errors.Join(collectionErr, err)
+	}
 	entries := make([]QueueEntry, 0, len(observations))
 	for _, observation := range observations {
 		event, priority, buildErr := loop.builder.Build(ctx, observation)
@@ -149,7 +153,7 @@ func (loop *Loop) RunOnce(ctx context.Context) error {
 		entries = append(entries, QueueEntry{Event: event, Priority: priority})
 	}
 	if len(entries) != 0 {
-		if err := loop.config.Queue.EnqueueBatch(ctx, entries); err != nil {
+		if err := loop.config.Queue.enqueueNative(ctx, entries, stamps); err != nil {
 			return fmt.Errorf("persist agent collection: %w", err)
 		}
 	}

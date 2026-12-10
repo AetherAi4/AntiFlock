@@ -43,7 +43,7 @@ already control.
 
 ## Which route actually recovered?
 
-**[Download the offline replay](assets/demo/route-recovery.html?raw=true)** and open the saved HTML file in a current Chrome, Edge, or Firefox browser. Everything it needs is in the file.
+**[Download the offline replay ZIP](assets/demo/route-recovery.zip?raw=true)**, extract `route-recovery.html`, and open it in a current Chrome, Edge, or Firefox browser. Everything it needs is in the file.
 
 Start with **Route B** selected. Both routes lost trust a second ago. B has recovered, but the signed sample for A still reports a fault. Change **Route that recovered** to **Route A**. A’s warning clears, while B keeps the sensor’s overall warning open.
 

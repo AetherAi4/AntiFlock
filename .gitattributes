@@ -13,3 +13,4 @@
 Makefile text eol=lf
 gradlew text eol=lf
 *.bat text eol=crlf
+assets/demo/route-recovery.html text eol=lf

@@ -14,7 +14,7 @@ Map your exposure. Verify your route. Gate sensitive actions.
 [![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Node 24](https://img.shields.io/badge/Node-24-339933?logo=node.js&logoColor=white)](package.json)
 
-**[Run the demo](#run-the-demo)** · **[Why it exists](#why-antifl0ck-exists)** · **[Architecture](#architecture)** · **[Contribute](#contributing)** · **[Release status](docs/release-status.md)**
+**[Try the route replay](#which-route-actually-recovered)** · **[Run the dashboard demo](#run-the-demo)** · **[Why it exists](#why-antifl0ck-exists)** · **[Architecture](#architecture)** · **[Contribute](#contributing)** · **[Release status](docs/release-status.md)**
 
 <sub>Pre-alpha · The local simulation and dashboard work today. Host-level enforcement remains under active development.</sub>
 
@@ -40,6 +40,14 @@ interfere with anyone's surveillance infrastructure. It is a defensive layer for
 already control.
 
 **⭐ Star AntiFl0ck** to follow the public build and help more privacy engineers find it.
+
+## Which route actually recovered?
+
+**[Download the offline replay](assets/demo/route-recovery.html?raw=true)** and open the saved HTML file in a current Chrome, Edge, or Firefox browser. Everything it needs is in the file.
+
+Start with **Route B** selected. Both routes lost trust a second ago. B has recovered, but the signed sample for A still reports a fault. Change **Route that recovered** to **Route A**. A’s warning clears, while B keeps the sensor’s overall warning open.
+
+Expand either checkpoint to see the signed BLU4 observation, the individual route samples and their source facts. These recordings use synthetic aliases and a public test key. Each choice replays previously signed bytes on your device.
 
 ## Why AntiFl0ck exists
 
@@ -165,6 +173,13 @@ Deep dives: [architecture](docs/architecture.md) ·
 [evidence model](docs/evidence-model.md) ·
 [enrolled-agent setup](docs/agent-watchdog-loop.md) ·
 [Nano watchdog](docs/nano-watchdog.md) · [all docs](docs/README.md)
+
+<div align="center">
+  <a href="https://github.com/AetherAi4/Nano"><img src="assets/brand/nano-mark.png" alt="Nano" width="70"></a>
+  <p><strong><a href="https://github.com/AetherAi4/Nano">Nano watchdogs</a></strong><br>
+  Nano rules can propose an action. AntiFlock checks the proposal against the operator’s policy.<br>
+  <a href="docs/nano-watchdog.md">How the integration works</a> · Managed by Aether AI LLC</p>
+</div>
 
 ## Contributing
 

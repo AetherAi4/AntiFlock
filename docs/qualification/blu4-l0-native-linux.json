@@ -1,0 +1,24 @@
+{
+  "source_revision": "989535808fd3b2fca2e0f49ad5394fdd8a6b4c6a",
+  "os": "Ubuntu 24.04.5 LTS linux/amd64",
+  "toolchain": "Go 1.26.11, CGO_ENABLED=0, test binaries compiled on Windows for Linux",
+  "packages": [
+    "internal/model",
+    "core/events",
+    "agent/collectors",
+    "agent/runtime",
+    "cmd/antiflock-agent"
+  ],
+  "top_level_passed": 58,
+  "subtests_passed": 32,
+  "exit": 0,
+  "binary_sha256": "5e6830508593fd7675035ffb130dbc1f021dda808f0ecc187585f1f2229965d0",
+  "test_binary_sha256": {
+    "antiflock-agent.test": "5c45e8823092e70cff9b5310a32509ff5c0a1e45415919b9064a9f1277316f79",
+    "collectors.test": "f02b2d9e7f5ff42a2c3842ce42f941533f2b1df0d306f5ec512ad2c2fefe7c41",
+    "events.test": "25a8141f4c1eed4885dc612ca8a714f8caa22564e14db3d96e9580aa51656d59",
+    "model.test": "e3790127a7853e31787af382fe478ae5c60ae43d10f42012c97cede91c3b798e",
+    "runtime.test": "a5a2d75069019e15e7187e3add210f8b2ed37b2ad500b82555ba4f1d404dfb17"
+  },
+  "window": "Counts cover the five scoped package commands through their exit marker."
+}

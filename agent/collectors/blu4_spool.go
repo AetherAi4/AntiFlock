@@ -67,40 +67,102 @@ func NewBLU4Spool(dir, hostID string, key ed25519.PrivateKey) (*BLU4Spool, error
 }
 
 // Emit seals one L0 payload as the next observation of its capture origin and returns the file.
+// It is a cycle of one payload; an agent that probes several targets per cycle calls EmitCycle.
 func (s *BLU4Spool) Emit(payload []byte, at time.Time) (string, error) {
-	var l0 model.L0Observation
-	if json.Unmarshal(payload, &l0) != nil || !blu4SpoolOrigin.MatchString(l0.CaptureOrigin) {
-		return "", errors.New("BLU4 spool needs an L0 payload with a capture origin")
+	written, err := s.EmitCycle([][]byte{payload}, at)
+	if err != nil {
+		return "", err
+	}
+	return written[0], nil
+}
+
+// EmitCycle seals one collection cycle: exactly one observation per capture origin and plane,
+// whatever the number of targets behind it. Contract v1 has no field that tells two targets apart,
+// so a receiver reads a sensor's newest observation as its whole report for the host and rule. The
+// state is firing if any target in the cycle failed, citing the worst target's payload (its
+// observation ID and facts digest), and healthy otherwise, citing the first target's. Ties go to
+// the earlier payload, so the collector's target order decides and the choice is reproducible.
+//
+// Every payload is checked before anything is written: a cycle with a bad payload writes nothing,
+// so the plane goes quiet rather than reporting a state that may have skipped the failing target.
+// It returns the files written, in the order the origins first appear in payloads.
+func (s *BLU4Spool) EmitCycle(payloads [][]byte, at time.Time) ([]string, error) {
+	type pick struct {
+		origin        string
+		plane         string
+		payload       []byte
+		severity      int
+		routePayloads [][]byte
+	}
+	var order []string
+	picks := map[string]*pick{}
+	for _, payload := range payloads {
+		var l0 model.L0Observation
+		if json.Unmarshal(payload, &l0) != nil || !blu4SpoolOrigin.MatchString(l0.CaptureOrigin) {
+			return nil, errors.New("BLU4 spool needs an L0 payload with a capture origin")
+		}
+		severity, err := model.BLU4L0Severity(payload)
+		if err != nil {
+			return nil, err
+		}
+		key := l0.CaptureOrigin + "\x00" + l0.SourceType
+		current, seen := picks[key]
+		if !seen {
+			order = append(order, key)
+			picks[key] = &pick{origin: l0.CaptureOrigin, plane: l0.SourceType, payload: payload, severity: severity}
+		} else if severity > current.severity {
+			current.payload, current.severity = payload, severity
+		}
+		if l0.SourceType == "route" {
+			picks[key].routePayloads = append(picks[key].routePayloads, payload)
+		}
+	}
+	if len(order) == 0 {
+		return nil, errors.New("BLU4 spool cycle has no L0 payload")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	statePath := filepath.Join(s.dir, "state.json")
 	state, err := s.readState(statePath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	previous := state[l0.CaptureOrigin]
-	var parent *string
-	if previous.Head != "" {
-		parent = &previous.Head
+	written := make([]string, 0, len(order))
+	for _, key := range order {
+		chosen := picks[key]
+		previous := state[chosen.origin]
+		var parent *string
+		if previous.Head != "" {
+			parent = &previous.Head
+		}
+		generation := previous.Generation + 1
+		envelope, digest, err := model.BLU4FromL0(s.key, s.host, chosen.payload, parent, generation, uint64(at.UnixMilli()))
+		if err != nil {
+			return written, err
+		}
+		// Publish the evidence first. Readers must admit the matching aggregate
+		// before using a target capture; a partial write cannot clear a vote.
+		if len(chosen.routePayloads) > 0 {
+			if err := s.writeRouteCaptures(chosen.routePayloads, digest); err != nil {
+				return written, err
+			}
+		}
+		name := filepath.Join(s.dir, fmt.Sprintf("%s-%020d.json", chosen.origin, generation))
+		if err := blu4WriteFile(name, envelope); err != nil {
+			return written, err
+		}
+		state[chosen.origin] = blu4Head{
+			Generation: generation, Head: digest, Plane: chosen.plane,
+			LastAtMS: max(previous.LastAtMS, uint64(at.UnixMilli())),
+		}
+		// The state is written after the envelope: a crash between the two reuses the generation and
+		// overwrites the orphaned file, so generations still rise strictly along the chain.
+		if err := s.writeState(statePath, state); err != nil {
+			return written, err
+		}
+		written = append(written, name)
 	}
-	generation := previous.Generation + 1
-	envelope, digest, err := model.BLU4FromL0(s.key, s.host, payload, parent, generation, uint64(at.UnixMilli()))
-	if err != nil {
-		return "", err
-	}
-	name := filepath.Join(s.dir, fmt.Sprintf("%s-%020d.json", l0.CaptureOrigin, generation))
-	if err := blu4WriteFile(name, envelope); err != nil {
-		return "", err
-	}
-	last := previous.LastAtMS
-	if uint64(at.UnixMilli()) > last {
-		last = uint64(at.UnixMilli())
-	}
-	state[l0.CaptureOrigin] = blu4Head{Generation: generation, Head: digest, Plane: l0.SourceType, LastAtMS: last}
-	// The state is written after the envelope: a crash between the two reuses the generation and
-	// overwrites the orphaned file, so generations still rise strictly along the chain.
-	return name, s.writeState(statePath, state)
+	return written, nil
 }
 
 // EmitHealth writes one heartbeat for every capture origin that has emitted at least once, as the next

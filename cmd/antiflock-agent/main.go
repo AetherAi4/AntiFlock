@@ -11,9 +11,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DBarr3/AntiFlock/adapters/mesh/headscale"
@@ -28,7 +30,12 @@ import (
 )
 
 func main() {
-	if err := run(context.Background(), os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	// SIGINT and SIGTERM (a service manager's stop) cancel the run, so the agent loop returns cleanly and can sign
+	// its BLU4 stop record. A second signal kills the process as before.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -97,6 +104,8 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 	l0NativePython := flags.String("l0-native-python", "", "absolute interpreter of the installed receiver capture helper")
 	l0ASNFile := flags.String("l0-asn-catalog", "", "optional local L0 ASN catalog")
 	l0ASNPin := flags.String("l0-asn-pin", "", "SHA-256 pin for the local L0 ASN catalog")
+	blu4SpoolDir := flags.String("blu4-spool-dir", "", "optional private directory for BLU4 contract v1 observations from L0 (route inventory only)")
+	blu4HostID := flags.String("blu4-host-id", "", "host ID named in each BLU4 observation (with --blu4-spool-dir)")
 	interval := flags.Duration("interval", 30*time.Second, "continuous collection interval for --submit")
 	once := flags.Bool("once", false, "perform one durable collection/submission cycle and exit")
 	clientCertificate := flags.String("client-cert", "", "approved node client certificate PEM for mTLS")
@@ -194,6 +203,9 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 			}
 		}
 	}
+	if (*blu4SpoolDir == "") != (*blu4HostID == "") || (*blu4SpoolDir != "" && l0Route == nil) {
+		return errors.New("BLU4 spool needs --blu4-host-id and the L0 route inventory")
+	}
 	if *submit {
 		if strings.TrimSpace(*coreURL) == "" || strings.TrimSpace(*deploymentID) == "" || strings.TrimSpace(*nodeKeyFile) == "" || strings.TrimSpace(*queueDirectory) == "" {
 			return errors.New("--submit requires core-url, deployment-id, node-key-file, and queue-dir")
@@ -281,9 +293,20 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		default:
 			return errors.New("mesh-provider must be none, tailscale, or headscale")
 		}
+		var blu4Spool *collectors.BLU4Spool
+		if *blu4SpoolDir != "" {
+			nodeKey, err := agentruntime.LoadNodeKey(*nodeKeyFile)
+			if err != nil {
+				return err
+			}
+			if blu4Spool, err = collectors.NewBLU4Spool(*blu4SpoolDir, *blu4HostID, nodeKey); err != nil {
+				return err
+			}
+		}
 		loop, err := agentruntime.NewLoop(agentruntime.LoopConfig{
 			DeploymentID: *deploymentID, NodeID: *nodeID, BootID: *bootID, Interval: *interval,
 			Collector: source, Queue: queue, Signer: signer, Submitter: submitter, L0Route: l0Route, L0Native: l0Native,
+			BLU4: blu4Spool,
 		})
 		if err != nil {
 			return err
